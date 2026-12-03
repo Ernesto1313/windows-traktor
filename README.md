@@ -312,6 +312,22 @@ camera is available, so nothing in the rotation is ever a dead screen.
 ```toml
 [content]
 videos = ["~/Videos/vj", "~/clips/*.mp4"]
+video_fragment_phrases = 2   # phrases (16 beats) between clip changes
+```
+
+#### Random fragments of long footage
+
+With `video_shuffle = true` every clip change, whether on the phrase, on a drop or
+with `v`, jumps to a random fragment: a random clip (never the one just
+shown) from a random point, leaving enough of the clip for the fragment to
+play out. A folder of long recordings becomes an endless supply of short
+cuts. The jump runs on the decode thread, so the last frame stays on screen
+while it lands. A file that does not report its length starts from the top.
+
+```toml
+[content]
+videos = ["~/Videos/vj-small"]
+video_shuffle = true
 ```
 
 ### Without a camera

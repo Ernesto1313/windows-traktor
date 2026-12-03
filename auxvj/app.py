@@ -274,6 +274,8 @@ class App:
         self.ctx = Context(
             atlas=self.atlas, camera=self.camera, rng=np.random.default_rng(),
             videos=(cfg.videos if cfg else []),
+            video_shuffle=(cfg.video_shuffle if cfg else False),
+            video_fragment_phrases=(cfg.video_fragment_phrases if cfg else 2),
             messages=(cfg.messages if cfg else []),
         )
         classes = SCENE_CLASSES
@@ -812,7 +814,11 @@ class App:
             if player is not None:
                 player.next_clip(-1 if mods & K.KMOD_SHIFT else 1)
                 import os as _os
-                self.notify(f"clip: {_os.path.basename(player.current or '?')[:28]}")
+                name = _os.path.basename(player.current or '?')[:28]
+                if getattr(player, "shuffle", False):
+                    self.notify(f"clip: {name} (random fragment)")
+                else:
+                    self.notify(f"clip: {name}")
             else:
                 self.notify("no video scene active")
         elif key == K.K_x:
@@ -952,6 +958,8 @@ class App:
                 setattr(self.args, dest, val)
 
         self.ctx.videos = cfg.videos
+        self.ctx.video_shuffle = cfg.video_shuffle
+        self.ctx.video_fragment_phrases = cfg.video_fragment_phrases
         self.ctx.messages = cfg.messages
         self.section_cfg = cfg.sections
         self._last_section = ""
@@ -1045,6 +1053,8 @@ class App:
             },
             "content": {
                 "videos": list(self.ctx.videos),
+                "video_shuffle": bool(self.ctx.video_shuffle),
+                "video_fragment_phrases": int(self.ctx.video_fragment_phrases),
                 "messages": list(self.ctx.messages),
             },
         }

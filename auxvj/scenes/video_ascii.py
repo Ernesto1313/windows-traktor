@@ -1,7 +1,9 @@
 """Your own video clips, rendered as ASCII and driven by the music.
 
-Playback speed follows the energy, clips advance on phrase boundaries, and a
-drop cuts straight to the next clip.
+Playback speed follows the energy, clips advance every few phrases
+(content.video_fragment_phrases), and a drop cuts straight to the next clip.
+With content.video_shuffle each of those cuts lands on a random fragment of a
+random clip instead.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ class VideoAscii(Scene):
         self._started = True
         paths = expand_paths(self.ctx.videos)
         if paths:
-            p = VideoPlayer(paths)
+            p = VideoPlayer(paths, shuffle=self.ctx.video_shuffle, rng=self.ctx.rng)
             if p.start():
                 self.player = p
 
@@ -58,13 +60,14 @@ class VideoAscii(Scene):
 
         p.speed = 0.55 + 1.1 * max(f.energy, 0.2) + 0.6 * f.tension
 
+        every = max(1, int(self.ctx.video_fragment_phrases))
         phrase = f.beat_count // 16
         if phrase != self._last_phrase and f.bpm > 0:
-            if self._last_phrase >= 0 and phrase % 2 == 0:
-                p.next_clip()
+            if self._last_phrase >= 0 and phrase % every == 0:
+                p.next_clip(tail=self._fragment_seconds(f, every))
             self._last_phrase = phrase
         if f.drop_event:
-            p.next_clip()
+            p.next_clip(tail=self._fragment_seconds(f, every))
 
         aspect = self.ctx.cell_aspect
         g = (p.edges_grid(self.rows, self.cols, aspect) if self.mode == "edges"
@@ -92,6 +95,13 @@ class VideoAscii(Scene):
 
         tone = np.clip(g * 0.7 + 0.3 * f.tension, 0, 1).astype(np.float32)
         canvas.draw_field(g, tone, blend="set")
+
+    def _fragment_seconds(self, f: Features, phrases: int) -> float:
+        """Clip time a fragment of `phrases` phrases will use at the current
+        tempo and playback speed -- what a random start must leave free."""
+        if f.bpm <= 0 or self.player is None:
+            return 0.0
+        return phrases * 16 * 60.0 / f.bpm * max(0.15, self.player.speed)
 
     def _placeholder(self, f: Features, canvas: Canvas) -> None:
         rng = self.ctx.rng

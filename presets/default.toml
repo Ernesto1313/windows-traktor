@@ -57,6 +57,8 @@ switch_seconds = 25.0
 
 [content]
 videos = []                                   # files, folders or globs
+video_shuffle = false                         # true: random fragments of random clips
+video_fragment_phrases = 2                    # phrases (16 beats) between clip changes
 messages = ["AUX", "{bpm} BPM", "{section}"]
 
 # User-defined text scenes. Each key becomes a scene of its own, showing that

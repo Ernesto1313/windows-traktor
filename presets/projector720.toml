@@ -60,6 +60,8 @@ switch_seconds = 25.0
 
 [content]
 videos = []
+video_shuffle = true          # random fragments: suits long camcorder clips
+video_fragment_phrases = 2
 messages = ["AUX", "{bpm} BPM", "{section}"]
 
 # High-contrast palettes only: each one reaches near-white, and none spends

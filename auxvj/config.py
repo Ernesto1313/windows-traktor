@@ -94,6 +94,17 @@ class Config:
         return list(self.get("content.videos", []) or [])
 
     @property
+    def video_shuffle(self) -> bool:
+        return bool(self.get("content.video_shuffle", False))
+
+    @property
+    def video_fragment_phrases(self) -> int:
+        try:
+            return max(1, int(self.get("content.video_fragment_phrases", 2)))
+        except (TypeError, ValueError):
+            return 2
+
+    @property
     def messages(self) -> list[str]:
         return list(self.get("content.messages", []) or [])
 

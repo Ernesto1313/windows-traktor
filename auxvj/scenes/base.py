@@ -19,6 +19,10 @@ class Context:
     rng: np.random.Generator
     #: Video files offered to the video scene (from the config).
     videos: list = field(default_factory=list)
+    #: Cut to random fragments of random clips instead of clip after clip.
+    video_shuffle: bool = False
+    #: Phrases (16 beats) between clip changes in the video scene.
+    video_fragment_phrases: int = 2
     #: Banner messages; may contain {bpm} and {section} placeholders.
     messages: list = field(default_factory=list)
 
