@@ -40,6 +40,23 @@ LOOK_BLEND = 0.3
 #: What `z` / `Z` switch back on to when the preset had them off.
 FX_DEFAULTS = {"zoom": FXConfig.zoom, "punch": FXConfig.punch}
 
+#: Windows --global-keys: action -> (letter, repeat while held, local key, shift).
+#: Every one is Ctrl+Alt+<letter> and runs exactly what the local key does.
+#: Letters only, and never E: on many European layouts Ctrl+Alt *is* AltGr,
+#: so Ctrl+Alt+digits or brackets would steal |, @, #, [, ] and friends from
+#: every program, and AltGr+E is the euro sign. Arrows are out too: Intel
+#: graphics drivers rotate the screen on Ctrl+Alt+arrow.
+GLOBAL_KEYS = {
+    "next scene": ("N", False, "K_n", False),
+    "previous scene": ("P", False, "K_p", False),
+    "auto-switch": ("A", False, "K_SPACE", False),
+    "next palette": ("O", False, "K_RIGHTBRACKET", False),
+    "brighter": ("B", True, "K_b", False),
+    "dimmer": ("V", True, "K_b", True),
+    "hud": ("H", False, "K_h", False),
+    "camera": ("C", False, "K_c", False),
+}
+
 
 class App:
     def __init__(self, args: argparse.Namespace):
@@ -99,6 +116,7 @@ class App:
         self._windowed_pos: tuple[int, int] | None = None
         self._borderless_on: dict | None = None    # display the window covers
         self._audio_error_shown = False
+        self.hotkeys: winsys.GlobalHotkeys | None = None
         self._finishing: list[Recorder] = []      # Windows: still muxing
 
     # -- setup -----------------------------------------------------------
@@ -711,13 +729,38 @@ class App:
             canvas.text(self.rows - 2, 0, self.status_msg, (255, 235, 140), center=True)
 
     # -- input -----------------------------------------------------------
-    def handle_key(self, key, mods) -> None:
+    def init_global_keys(self) -> None:
+        if sys.platform != "win32":
+            print("[keys] --global-keys is only available on Windows", file=sys.stderr)
+            return
+        self.hotkeys = winsys.GlobalHotkeys(
+            {name: (ord(letter), repeat) for name, (letter, repeat, _, _) in GLOBAL_KEYS.items()})
+        self.hotkeys.start()
+        if self.hotkeys.registered:
+            print("[keys] global: " + ", ".join(
+                f"ctrl+alt+{GLOBAL_KEYS[n][0].lower()} {n}" for n in self.hotkeys.registered))
+        for name in self.hotkeys.failed:
+            print(f"[keys] WARNING: ctrl+alt+{GLOBAL_KEYS[name][0].lower()} ({name}) is "
+                  f"already taken by another program; that one stays local only",
+                  file=sys.stderr)
+
+    def _handle_global_keys(self) -> None:
+        if self.hotkeys is None:
+            return
+        pygame = self.pygame
+        for name in self.hotkeys.poll():
+            _, _, key, shift = GLOBAL_KEYS[name]
+            self.handle_key(getattr(pygame, key), pygame.KMOD_SHIFT if shift else 0,
+                            from_global=True)
+
+    def handle_key(self, key, mods, from_global: bool = False) -> None:
         pygame = self.pygame
         K = pygame
 
         # The menu takes precedence while open, so Esc backs out of it rather
-        # than quitting the app.
-        if self.menu.handle_key(key, mods, pygame):
+        # than quitting the app. A global hotkey comes from outside the window
+        # and always means its action, never menu navigation.
+        if not from_global and self.menu.handle_key(key, mods, pygame):
             return
 
         if key in (K.K_ESCAPE, K.K_q):
@@ -1078,6 +1121,7 @@ class App:
                     self.args.width, self.args.height = ev.w, ev.h
                     self._relayout()
 
+            self._handle_global_keys()
             self._check_finished_recordings()
 
             now = time.monotonic()
@@ -1128,6 +1172,8 @@ class App:
         return 0
 
     def shutdown(self) -> None:
+        if self.hotkeys is not None:
+            self.hotkeys.stop()
         if self.recorder is not None and self.recorder.active:
             path = self.recorder.stop()
             if self.recorder.finishing:
@@ -1215,6 +1261,9 @@ def build_parser() -> argparse.ArgumentParser:
       help="off = nothing drawn over the visuals; min = brief messages when you "
            "press a key; full = the diagnostic overlay (default: min)")
     a("--clean", action="store_true", help="shorthand for --hud off")
+    a("--global-keys", action="store_true",
+      help="Windows: also react to ctrl+alt+<key> while another program (the DJ "
+           "software) has the focus; see below")
 
     a("--config", "-c", default=None, metavar="FILE|NAME",
       help=f"load a preset (a path, or a name in {USER_CONFIG_DIR} or presets/)")
@@ -1253,6 +1302,11 @@ scene mixer (two decks and a crossfader):
   0              mixer on/off            ; / '           crossfader toward A / B
   \              hard cut to other deck  /               transition to other deck
   shift+1-9      cue a scene on the idle deck
+
+global keys (Windows, with --global-keys; work while Traktor has the focus):
+  ctrl+alt+n / p next / previous scene   ctrl+alt+a      auto-switching on/off
+  ctrl+alt+o     next palette            ctrl+alt+b / v  brighter / dimmer
+  ctrl+alt+h     HUD                     ctrl+alt+c      camera on/off
 """
 
 
@@ -1431,6 +1485,8 @@ def main(argv: list[str] | None = None) -> int:
     app.init_audio()
     app.init_camera()
     app.init_scenes()
+    if args.global_keys:
+        app.init_global_keys()
 
     print(f"[aux] grid {app.cols}x{app.rows}  cell {app.atlas.cell_w}x{app.atlas.cell_h}"
           f"  font {os.path.basename(app.font_path or 'sysfont')}")

@@ -166,3 +166,85 @@ def displays() -> list[dict]:
                 d["name"] = name.decode("utf-8", "replace")
         out.append(d)
     return out
+
+
+# -- global hotkeys ------------------------------------------------------------
+
+MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x4000
+WM_HOTKEY, WM_QUIT = 0x0312, 0x0012
+
+
+class GlobalHotkeys:
+    """System-wide Ctrl+Alt+<key> shortcuts while another app has focus.
+
+    During a set the keyboard focus lives in the DJ software, so aux's own
+    keys are dead. RegisterHotKey asks Windows for a handful of exact key
+    combinations and nothing else: unlike a low-level keyboard hook it never
+    sees, delays or swallows any other keystroke, so the DJ software keeps
+    receiving every key it uses. A combination another program already owns
+    simply fails to register and is reported, rather than stolen.
+
+    Windows delivers WM_HOTKEY to the thread that registered the keys, so a
+    small thread owns them and runs a message loop; the render loop collects
+    the action names with poll().
+    """
+
+    def __init__(self, bindings: dict[str, tuple[int, bool]]):
+        """bindings: action -> (virtual-key code, repeat while held)."""
+        import queue
+        self.bindings = dict(bindings)
+        self.registered: list[str] = []
+        self.failed: list[str] = []
+        self._events: queue.SimpleQueue = queue.SimpleQueue()
+        self._thread_id = 0
+        self._ready = None
+
+    def start(self) -> bool:
+        if sys.platform != "win32":
+            return False
+        import threading
+        self._ready = threading.Event()
+        threading.Thread(target=self._loop, name="aux-hotkeys", daemon=True).start()
+        self._ready.wait(2.0)
+        return bool(self.registered)
+
+    def _loop(self) -> None:
+        from ctypes import wintypes
+        u32 = ctypes.WinDLL("user32")
+        k32 = ctypes.WinDLL("kernel32")
+        u32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+        u32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND,
+                                    ctypes.c_uint, ctypes.c_uint]
+        self._thread_id = k32.GetCurrentThreadId()
+
+        names = list(self.bindings)
+        for i, name in enumerate(names, start=1):
+            vk, repeat = self.bindings[name]
+            mods = MOD_CONTROL | MOD_ALT | (0 if repeat else MOD_NOREPEAT)
+            # hwnd NULL: the message goes to this thread's queue.
+            (self.registered if u32.RegisterHotKey(None, i, mods, vk) else self.failed).append(name)
+        self._ready.set()
+
+        msg = wintypes.MSG()
+        while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == WM_HOTKEY and 1 <= msg.wParam <= len(names):
+                self._events.put(names[msg.wParam - 1])
+        for i in range(1, len(names) + 1):
+            u32.UnregisterHotKey(None, i)
+
+    def poll(self) -> list[str]:
+        out = []
+        while True:
+            try:
+                out.append(self._events.get_nowait())
+            except Exception:
+                return out
+
+    def stop(self) -> None:
+        if self._thread_id:
+            u32 = ctypes.WinDLL("user32")
+            u32.PostThreadMessageW.argtypes = [ctypes.c_uint32, ctypes.c_uint,
+                                               ctypes.c_void_p, ctypes.c_void_p]
+            u32.PostThreadMessageW(self._thread_id, WM_QUIT, None, None)
+            self._thread_id = 0
