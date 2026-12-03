@@ -28,6 +28,7 @@ from .postfx import FXConfig, PostFX, QuietFX
 from .recorder import Recorder
 from . import fastops, winsys
 from .scenes import SCENE_CLASSES, SCENES_BY_NAME, Context, TextScene, slug
+from .scenes.video_ascii import N_CLEAR, clear_mode_of, mode_label
 from .transitions import SECTION_DEFAULTS, STYLE_NAMES, STYLES, Progress, Transitioner
 
 RAMP_NAMES = list(RAMPS.keys())
@@ -40,8 +41,9 @@ LOOK_BLEND = 0.3
 #: What `z` / `Z` switch back on to when the preset had them off.
 FX_DEFAULTS = {"zoom": FXConfig.zoom, "punch": FXConfig.punch}
 
-#: Windows --global-keys: action -> (letter, repeat while held, local key, shift).
-#: Every one is Ctrl+Alt+<letter> and runs exactly what the local key does.
+#: Windows --global-keys: action -> (letter, repeat while held, local key,
+#: local shift[, global shift]). Every one is Ctrl+Alt[+Shift]+<letter> and
+#: runs exactly what the local key does.
 #: Letters only, and never E: on many European layouts Ctrl+Alt *is* AltGr,
 #: so Ctrl+Alt+digits or brackets would steal |, @, #, [, ] and friends from
 #: every program, and AltGr+E is the euro sign. Arrows are out too: Intel
@@ -55,7 +57,19 @@ GLOBAL_KEYS = {
     "dimmer": ("V", True, "K_b", True),
     "hud": ("H", False, "K_h", False),
     "camera": ("C", False, "K_c", False),
+    "next video mode": ("L", False, "K_l", False),
+    "previous video mode": ("L", False, "K_l", True, True),
+    "pin video": ("J", False, "K_j", False),
 }
+
+
+def _global_shift(binding: tuple) -> bool:
+    return bool(binding[4]) if len(binding) > 4 else False
+
+
+def _combo(name: str) -> str:
+    b = GLOBAL_KEYS[name]
+    return f"ctrl+alt+{'shift+' if _global_shift(b) else ''}{b[0].lower()}"
 
 
 class App:
@@ -118,6 +132,16 @@ class App:
         self._audio_error_shown = False
         self.hotkeys: winsys.GlobalHotkeys | None = None
         self._finishing: list[Recorder] = []      # Windows: still muxing
+        #: `j`: auto-switching stays on the video scene until pressed again.
+        self.video_pinned = False
+        #: Section ramp/brightness changes that arrived while the still video
+        #: was on screen; they land once it is gone.
+        self._pending_look: dict = {}
+        #: The large centred notice (VIDEO 4 · color real) and its font.
+        self.big_msg = ""
+        self.big_until = 0.0
+        self._big_font = None
+        self._big_cache: tuple | None = None
 
     # -- setup -----------------------------------------------------------
     def init_pygame(self) -> None:
@@ -276,8 +300,10 @@ class App:
             videos=(cfg.videos if cfg else []),
             video_shuffle=(cfg.video_shuffle if cfg else False),
             video_fragment_phrases=(cfg.video_fragment_phrases if cfg else 2),
-            video_clear=(cfg.video_clear if cfg else False),
+            video_clear=(cfg.video_clear if cfg else 0),
             video_palette=(cfg.video_palette if cfg else "thermal"),
+            video_kick_burst=(cfg.video_kick_burst if cfg else 1.0),
+            video_drop_burst=(cfg.video_drop_burst if cfg else 1.0),
             messages=(cfg.messages if cfg else []),
         )
         classes = SCENE_CLASSES
@@ -349,6 +375,57 @@ class App:
         pos = int(round(self.mix * (width - 1)))
         return "".join("|" if i == pos else "-" for i in range(width))
 
+    # -- the still video ---------------------------------------------------
+    @staticmethod
+    def _is_still(scene) -> bool:
+        """A scene that wants a still picture (video with video_clear)."""
+        return bool(getattr(scene, "quiet_fx", False))
+
+    def _shown_scenes(self) -> list:
+        if self.mixer_on:
+            if 0.001 < self.mix < 0.999:
+                return [self.scenes[d] for d in self.deck]
+            return [self.scene]
+        return [self.scene] + ([self.prev_scene] if self.prev_scene is not None else [])
+
+    def still(self) -> bool:
+        """True while a still scene is on screen, even half-way through a
+        transition: then nothing outside it may move with the music either."""
+        return any(self._is_still(s) for s in self._shown_scenes())
+
+    def _calm(self, style: str, *scenes) -> str:
+        """A transition into or out of the still video is a plain fade on
+        wall time: no beat-stepped wipes, breathing iris, glitch or flash."""
+        if style != "cut" and any(self._is_still(s) for s in scenes):
+            return "fade"
+        return style
+
+    def _video_index(self) -> int | None:
+        return next((i for i, sc in enumerate(self.scenes) if sc.name == "video"), None)
+
+    def cycle_video_mode(self, delta: int = 1) -> None:
+        mode = (clear_mode_of(self.ctx.video_clear) + delta) % N_CLEAR
+        self.ctx.video_clear = mode
+        self.big_notice(mode_label(mode))
+        print(f"[aux] {mode_label(mode)}")
+
+    def big_notice(self, msg: str, seconds: float = 2.5) -> None:
+        self.big_msg = msg
+        self.big_until = time.monotonic() + seconds
+
+    def toggle_video_pin(self) -> None:
+        if self.video_pinned:
+            self.video_pinned = False
+            self.notify("VIDEO PIN OFF: auto-switching resumes", seconds=2.5)
+            return
+        i = self._video_index()
+        if i is None:
+            self.notify("no video scene (no clips configured)")
+            return
+        self.set_scene(i, announce=False)
+        self.video_pinned = True
+        self.notify("VIDEO PINNED", seconds=2.5)
+
     def toggle_mixer(self) -> None:
         self.mixer_on = not self.mixer_on
         if self.mixer_on:
@@ -384,14 +461,17 @@ class App:
     def nudge_mix(self, delta: float) -> None:
         self._mix_prog = None                   # a manual move cancels any fade
         f = self.analyzer.get()
-        self._mix_begin(1 if delta > 0 else 0, self._style_for(f.section))
+        self._mix_begin(1 if delta > 0 else 0,
+                        self._calm(self._style_for(f.section),
+                                   *(self.scenes[d] for d in self.deck)))
         self.mix = float(np.clip(self.mix + delta, 0.0, 1.0))
 
     def start_crossfade(self, to_deck: int, style: str | None = None) -> None:
         """Ride the crossfader over to a deck, taking as long as the transition
         style does (one bar for most)."""
         f = self.analyzer.get()
-        style = style or self._style_for(f.section)
+        style = self._calm(style or self._style_for(f.section),
+                           *(self.scenes[d] for d in self.deck))
         self._mix_begin(to_deck, style)
         self._mix_from = self.mix
         self._mix_to = float(to_deck)
@@ -496,7 +576,7 @@ class App:
         if i == self.scene_i:
             return
         f = self.analyzer.get()
-        style = style or self._style_for(f.section)
+        style = self._calm(style or self._style_for(f.section), self.scene, self.scenes[i])
         if fade and style != "cut":
             self.prev_scene = self.scene
             self.trans.begin(style)
@@ -513,7 +593,8 @@ class App:
         self.set_scene(self.scene_i + delta)
 
     def _auto_switch(self, f: Features) -> None:
-        if not self.auto or self.trans_prog is not None or self._mix_prog is not None:
+        if (not self.auto or self.video_pinned or self.trans_prog is not None
+                or self._mix_prog is not None):
             return
         now = time.monotonic()
         if f.bpm_confidence > 0.25 and f.bpm > 0:
@@ -579,17 +660,26 @@ class App:
             pal = look.get("palette")
             if pal in palette.PALETTE_NAMES:
                 self.palette_i = palette.PALETTE_NAMES.index(pal)
-            ramp = look.get("ramp")
-            if ramp in RAMP_NAMES:
-                self.ramp_i = RAMP_NAMES.index(ramp)
-            bri = look.get("brightness")
-            if bri is not None:
-                self.brightness = float(np.clip(float(bri), 0.2, 3.0))
+            change = {k: look[k] for k in ("ramp", "brightness") if look.get(k) is not None}
+            if self.still():
+                # The ramp would reshape the video's glyphs and the brightness
+                # would jump on the drop: both wait until it is off screen.
+                self._pending_look.update(change)
+            else:
+                self._set_section_look(change)
         # A drop is the one moment worth cutting on, regardless of the phrase clock.
-        if f.drop_event and self.auto:
+        if f.drop_event and self.auto and not self.video_pinned:
             self._pick_next(self._section_pool(f.section),
                             style=self._style_for(f.section, drop=True))
             self._last_switch = time.monotonic()
+
+    def _set_section_look(self, look: dict) -> None:
+        ramp = look.get("ramp")
+        if ramp in RAMP_NAMES:
+            self.ramp_i = RAMP_NAMES.index(ramp)
+        bri = look.get("brightness")
+        if bri is not None:
+            self.brightness = float(np.clip(float(bri), 0.2, 3.0))
 
     def _update_look(self, dt: float) -> None:
         """Blend palette and ramp changes in, whoever made them: a key, the
@@ -630,6 +720,7 @@ class App:
         """Run a scene and resolve it to a (glyph idx, fg) grid."""
         canvas.clear()
         canvas.active_lut = self.lut
+        self.ctx.palette_name = palette.PALETTE_NAMES[self.palette_i]
         scene.update(dt, f, canvas)
         lut = self.lut
         own = getattr(scene, "own_lut", None)
@@ -641,8 +732,12 @@ class App:
         if self._ramp_from is not None:
             ramp_from = self.atlas.ramp(RAMP_NAMES[self._ramp_from])
             keep = self._ramp_noise >= self._look_k
-        return canvas.resolve(self.ramp, lut, gamma=self.gamma,
-                              ramp_from=ramp_from, keep=keep)
+        idx, fg = canvas.resolve(self.ramp, lut, gamma=self.gamma,
+                                 ramp_from=ramp_from, keep=keep)
+        tint = getattr(scene, "tint", None)
+        if tint is not None:
+            fg = tint(fg, self.brightness)   # colour only; the glyphs stay
+        return idx, fg
 
     def _draw_ui_layer(self, frame: np.ndarray, f: Features) -> np.ndarray:
         """Composite HUD and menu over an already-blended frame."""
@@ -661,6 +756,53 @@ class App:
             ).astype(np.uint8)
         idx, fg = self.canvas_ui.resolve(self.ramp, self.lut, gamma=self.gamma)
         return np.maximum(frame, self.atlas.compose(idx, fg))
+
+    def _draw_big_notice(self, frame: np.ndarray) -> np.ndarray:
+        """A large line of text in the middle of the screen, on a dark band,
+        for as long as big_notice() asked. Drawn in pixels with the UI font
+        rather than in cells, so it reads from the back of the room."""
+        if (not self.big_msg or time.monotonic() >= self.big_until
+                or self.hud_mode == "off"):
+            return frame
+        h, w = frame.shape[:2]
+        key = (self.big_msg, h, w)
+        if self._big_cache is None or self._big_cache[0] != key:
+            try:
+                rgb, alpha = self._render_big(self.big_msg, h, w)
+            except Exception as exc:              # never take the show down
+                print(f"[aux] notice: {exc}", file=sys.stderr)
+                self.notify(self.big_msg, seconds=self.big_until - time.monotonic())
+                self.big_msg = ""
+                return frame
+            self._big_cache = (key, rgb, alpha)
+        _, rgb, alpha = self._big_cache
+        th, tw = alpha.shape
+        pad = th // 3
+        y0, x0 = (h - th) // 2, (w - tw) // 2
+        frame = frame.copy()
+        band = frame[max(0, y0 - pad):min(h, y0 + th + pad)]
+        band[:] = (band * 0.15).astype(np.uint8)
+        region = frame[y0:y0 + th, x0:x0 + tw].astype(np.float32)
+        a = alpha[:, :, None]
+        frame[y0:y0 + th, x0:x0 + tw] = (region * (1.0 - a) + rgb * a).astype(np.uint8)
+        return frame
+
+    def _render_big(self, msg: str, h: int, w: int):
+        pygame = self.pygame
+        import pygame.freetype
+        if self._big_font is None:
+            pygame.freetype.init()
+            self._big_font = (pygame.freetype.Font(self.font_path, 48) if self.font_path
+                              else pygame.freetype.SysFont("monospace", 48))
+        size = max(16, h // 8)
+        while True:
+            surf, _ = self._big_font.render(msg, (255, 235, 140), size=size)
+            if surf.get_width() <= int(w * 0.92) or size <= 16:
+                break
+            size = int(size * 0.85)
+        rgb = pygame.surfarray.array3d(surf).swapaxes(0, 1).astype(np.float32)
+        alpha = pygame.surfarray.array_alpha(surf).swapaxes(0, 1).astype(np.float32) / 255.0
+        return rgb, alpha
 
     def _render_mixed(self, dt: float, f: Features) -> np.ndarray:
         self._advance_mix(dt, f)
@@ -713,7 +855,7 @@ class App:
             f"scene:{self.scene.name}{('/' + mode) if mode else ''}  "
             f"pal:{palette.PALETTE_NAMES[self.palette_i]}  "
             f"ramp:{RAMP_NAMES[self.ramp_i]}  bri:{self.brightness:.1f}  "
-            f"auto:{'on' if self.auto else 'off'}  "
+            f"auto:{'on' if self.auto else 'off'}{' PIN' if self.video_pinned else ''}  "
             f"trans:{self.trans_style}"
             + (f"({self._style_for(sec)})" if self.trans_style == "auto" else ""),
             f"bpm:{bpm} ({conf:3d}%)  beat:{f.beat_count % 16:2d}/16  "
@@ -745,22 +887,21 @@ class App:
             print("[keys] --global-keys is only available on Windows", file=sys.stderr)
             return
         self.hotkeys = winsys.GlobalHotkeys(
-            {name: (ord(letter), repeat) for name, (letter, repeat, _, _) in GLOBAL_KEYS.items()})
+            {name: (ord(k[0]), k[1], _global_shift(k)) for name, k in GLOBAL_KEYS.items()})
         self.hotkeys.start()
         if self.hotkeys.registered:
             print("[keys] global: " + ", ".join(
-                f"ctrl+alt+{GLOBAL_KEYS[n][0].lower()} {n}" for n in self.hotkeys.registered))
+                f"{_combo(n)} {n}" for n in self.hotkeys.registered))
         for name in self.hotkeys.failed:
-            print(f"[keys] WARNING: ctrl+alt+{GLOBAL_KEYS[name][0].lower()} ({name}) is "
-                  f"already taken by another program; that one stays local only",
-                  file=sys.stderr)
+            print(f"[keys] WARNING: {_combo(name)} ({name}) is already taken by another "
+                  f"program; that one stays local only", file=sys.stderr)
 
     def _handle_global_keys(self) -> None:
         if self.hotkeys is None:
             return
         pygame = self.pygame
         for name in self.hotkeys.poll():
-            _, _, key, shift = GLOBAL_KEYS[name]
+            _, _, key, shift = GLOBAL_KEYS[name][:4]
             self.handle_key(getattr(pygame, key), pygame.KMOD_SHIFT if shift else 0,
                             from_global=True)
 
@@ -894,6 +1035,10 @@ class App:
             if self.mixer_on:
                 self.start_crossfade(1 - self.active_deck)
                 self.notify(f"crossfading ({self.trans.style})")
+        elif key == K.K_l:
+            self.cycle_video_mode(-1 if mods & K.KMOD_SHIFT else 1)
+        elif key == K.K_j:
+            self.toggle_video_pin()
         elif key == K.K_s:
             step = -0.1 if mods & K.KMOD_SHIFT else 0.1
             self.analyzer.sensitivity = float(np.clip(self.analyzer.sensitivity + step, 0.3, 3.0))
@@ -971,6 +1116,8 @@ class App:
         self.ctx.video_fragment_phrases = cfg.video_fragment_phrases
         self.ctx.video_clear = cfg.video_clear
         self.ctx.video_palette = cfg.video_palette
+        self.ctx.video_kick_burst = cfg.video_kick_burst
+        self.ctx.video_drop_burst = cfg.video_drop_burst
         self.ctx.messages = cfg.messages
         self.section_cfg = cfg.sections
         self._last_section = ""
@@ -1069,8 +1216,10 @@ class App:
                 "videos": list(self.ctx.videos),
                 "video_shuffle": bool(self.ctx.video_shuffle),
                 "video_fragment_phrases": int(self.ctx.video_fragment_phrases),
-                "video_clear": bool(self.ctx.video_clear),
+                "video_clear": clear_mode_of(self.ctx.video_clear),
                 "video_palette": str(self.ctx.video_palette),
+                "video_kick_burst": round(float(self.ctx.video_kick_burst), 3),
+                "video_drop_burst": round(float(self.ctx.video_drop_burst), 3),
                 "messages": list(self.ctx.messages),
             },
         }
@@ -1178,17 +1327,26 @@ class App:
             f = self.analyzer.get()
             self._apply_section(f)
             self._auto_switch(f)
+            if self._pending_look and not self.still():
+                self._set_section_look(self._pending_look)
+                self._pending_look = {}
             self._update_look(dt)
 
             frame = (self._render_mixed(dt, f) if self.mixer_on
                      else self._render_single(dt, f))
             # A scene that wants a still picture (video with video_clear)
-            # holds the motion effects at zero while it is the one on screen.
-            self.quiet.set(bool(getattr(self.scene, "quiet_fx", False)))
-            frame = self.fx.apply(frame, beat_pulse=f.beat_pulse, energy=f.energy)
+            # holds the motion effects at zero while it is on screen, and the
+            # rest -- bloom, chroma -- stops following the beat and the energy.
+            still = self.still()
+            self.quiet.set(still)
+            if still:
+                frame = self.fx.apply(frame, beat_pulse=0.0, energy=0.5)
+            else:
+                frame = self.fx.apply(frame, beat_pulse=f.beat_pulse, energy=f.energy)
             # HUD and menu go on after the post-FX, so they never ghost, glow
             # or jump with the kick.
             frame = self._draw_ui_layer(frame, f)
+            frame = self._draw_big_notice(frame)
             if self.recorder is not None:
                 self.recorder.offer(frame)
 
@@ -1326,6 +1484,7 @@ live controls:
   h              HUD: min, full, off     f               fullscreen
   tab            preset / look menu      w               quick-save preset
   r              record on/off           q, esc          quit
+  l / L          video mode next / prev  j               pin the video scene
 
 scene mixer (two decks and a crossfader):
   0              mixer on/off            ; / '           crossfader toward A / B
@@ -1336,6 +1495,8 @@ global keys (Windows, with --global-keys; work while Traktor has the focus):
   ctrl+alt+n / p next / previous scene   ctrl+alt+a      auto-switching on/off
   ctrl+alt+o     next palette            ctrl+alt+b / v  brighter / dimmer
   ctrl+alt+h     HUD                     ctrl+alt+c      camera on/off
+  ctrl+alt+l     next video mode         ctrl+alt+shift+l previous video mode
+  ctrl+alt+j     pin the video scene
 """
 
 
@@ -1520,6 +1681,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[aux] grid {app.cols}x{app.rows}  cell {app.atlas.cell_w}x{app.atlas.cell_h}"
           f"  font {os.path.basename(app.font_path or 'sysfont')}")
     print(f"[aux] scenes: {', '.join(s.name for s in app.scenes)}")
+    ctx = app.ctx
+    print(f"[aux] video_clear: {mode_label(clear_mode_of(ctx.video_clear))}  "
+          f"(l / L, ctrl+alt+[shift+]l: next / previous mode; j, ctrl+alt+j: pin video)"
+          + ("" if app._video_index() is not None else "  [no video scene: no clips]"))
     tgt = getattr(app.source, "endpoint", None) or getattr(app.source, "target", None)
     print(f"[aux] audio: {app.source.name}" + (f"  <- {tgt}" if tgt else ""))
     if args.record:

@@ -100,6 +100,7 @@ class VideoPlayer:
         self._first = None
         self._tail = MIN_TAIL_SECONDS
         self._frame: np.ndarray | None = None
+        self._colour: np.ndarray | None = None     # the same frame, BGR uint8
         self._lock = threading.Lock()
         self._running = False
         self._thread: threading.Thread | None = None
@@ -208,7 +209,7 @@ class VideoPlayer:
                         break
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
                 with self._lock:
-                    self._frame = gray
+                    self._frame, self._colour = gray, frame
                 self.available = True
                 time.sleep(1.0 / (fps * max(0.15, self.speed)))
             if failed:                         # undecodable: reopen, gently
@@ -222,6 +223,11 @@ class VideoPlayer:
     def raw(self) -> np.ndarray | None:
         with self._lock:
             return self._frame
+
+    def raw_colour(self) -> np.ndarray | None:
+        """The frame raw() was made from, in colour (BGR, uint8)."""
+        with self._lock:
+            return self._colour
 
     def grid(self, rows: int, cols: int, cell_aspect: float) -> np.ndarray | None:
         return frame_to_grid(self.raw(), rows, cols, cell_aspect, mirror=False)

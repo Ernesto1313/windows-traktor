@@ -105,12 +105,29 @@ class Config:
             return 2
 
     @property
-    def video_clear(self) -> bool:
-        return bool(self.get("content.video_clear", False))
+    def video_clear(self) -> int:
+        """The still video mode, 0..8 (see scenes/video_ascii.py). The old
+        true/false still loads: true is 8, the look it used to mean."""
+        from .scenes.video_ascii import clear_mode_of
+        return clear_mode_of(self.get("content.video_clear", 0))
 
     @property
     def video_palette(self) -> str:
         return str(self.get("content.video_palette", "thermal") or "thermal")
+
+    def _gain(self, key: str) -> float:
+        try:
+            return max(0.0, float(self.get(key, 1.0)))
+        except (TypeError, ValueError):
+            return 1.0
+
+    @property
+    def video_kick_burst(self) -> float:
+        return self._gain("content.video_kick_burst")
+
+    @property
+    def video_drop_burst(self) -> float:
+        return self._gain("content.video_drop_burst")
 
     @property
     def messages(self) -> list[str]:

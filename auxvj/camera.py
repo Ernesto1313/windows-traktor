@@ -17,14 +17,15 @@ import numpy as np
 def frame_to_grid(frame: np.ndarray, rows: int, cols: int, cell_aspect: float,
                   mirror: bool = False) -> np.ndarray | None:
     """A greyscale frame as a (rows, cols) luminance field, centre-cropped so
-    the image keeps its proportions on a grid of non-square cells."""
+    the image keeps its proportions on a grid of non-square cells. A colour
+    frame (h, w, 3) gives (rows, cols, 3) the same way."""
     if frame is None:
         return None
     try:
         import cv2
     except Exception:
         return None
-    h, w = frame.shape
+    h, w = frame.shape[:2]
     target = (cols * cell_aspect) / max(rows, 1)   # desired width/height
     cur = w / h
     if cur > target:

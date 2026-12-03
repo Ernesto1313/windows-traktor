@@ -1,4 +1,4 @@
-"""content.video_clear: a still, banded picture; the beat only in the colour.
+"""content.video_clear: still modes 1-8; the beat only ever in the colour.
 
 Run with pytest, or directly:  python tests/test_video_clear.py
 """
@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from auxvj import palette
 from auxvj.analysis import Features
 from auxvj.postfx import MOTION_FX, FXConfig, PostFX, QuietFX
-from auxvj.scenes.video_ascii import CLEAR_LEVELS, VideoAscii, clear_field
+from auxvj.scenes.video_ascii import (CLEAR_LEVELS, CLEAR_MODES, N_CLEAR, VideoAscii,
+                                     at_luma, clear_field, clear_mode_of, luma)
 
 ROWS, COLS = 30, 80
 
@@ -83,9 +84,22 @@ class _Player:
 
     def __init__(self, frame, fresh_each_time=False):
         self.frame, self.fresh = frame, fresh_each_time
+        # Colour, muted as a camcorder's is: reddish on the left half,
+        # bluish on the right.
+        g = frame * 255.0
+        self.colour = np.repeat((g * 0.6)[:, :, None], 3, axis=2)  # BGR
+        half = frame.shape[1] // 2
+        self.colour[:, :half, 2] = g[:, :half]
+        self.colour[:, half:, 0] = g[:, half:]
+        self.colour = self.colour.astype(np.uint8)
+        self._last = None
 
     def raw(self):
-        return self.frame.copy() if self.fresh else self.frame
+        self._last = self.frame.copy() if self.fresh else self.frame
+        return self._last
+
+    def raw_colour(self):
+        return self.colour
 
     def next_clip(self, delta=1, tail=None):
         pass
@@ -103,7 +117,7 @@ class _Canvas:
         pass
 
 
-def _scene(clear: bool, fresh: bool = False) -> VideoAscii:
+def _scene(clear, fresh: bool = False) -> VideoAscii:
     ctx = SimpleNamespace(video_clear=clear, video_palette="thermal", video_fragment_phrases=2,
                           video_shuffle=False, cell_aspect=0.5, videos=[],
                           rng=np.random.default_rng(0))
@@ -138,37 +152,82 @@ def test_without_clear_the_bass_still_moves_the_picture():
     assert s.own_lut() is None and not s.quiet_fx
 
 
-def test_beat_flashes_the_colour_and_fades_fast():
+def _fg() -> np.ndarray:
+    """Resolved colours as the app would hand them to tint(): lit cells, and
+    a blank column that must stay blank."""
+    fg = np.full((ROWS, COLS, 3), 120, np.uint8)
+    fg[:, 0] = 0
+    return fg
+
+
+def test_kick_sends_a_colour_ring_out_from_the_centre_and_fades_fast():
     s, c = _scene(True), _Canvas()
-    base = palette.get("thermal")
     s.update(1 / 30, _features(0, beat=True), c)        # first beat: nothing to compare
-    assert np.array_equal(s.own_lut(), base)
-    s.update(1 / 30, _features(4, beat=True), c)        # a new beat
-    flash = s.own_lut()
-    assert not np.array_equal(flash, base)
-    assert np.array_equal(flash[0], base[0]), "black stays black"
-    for _ in range(15):                                 # half a second later
+    assert np.array_equal(s.tint(_fg()), _fg())
+    s.update(1 / 30, _features(4, beat=True), c)        # a new kick
+    near = np.abs(s.tint(_fg()).astype(int) - _fg()).sum(axis=2)
+    r = s._radius
+    assert near[r < 0.15].mean() > near[r > 0.8].mean() + 20, "starts at the centre"
+    for _ in range(4):                                  # ~0.13 s on: the ring has moved out
         s.update(1 / 30, _features(4, beat=True), c)
-    assert np.abs(s.own_lut().astype(int) - base).max() <= 3
+    later = np.abs(s.tint(_fg()).astype(int) - _fg()).sum(axis=2)
+    assert later[(r > 0.3) & (r < 0.6)].mean() > later[r < 0.05].mean()
+    for _ in range(15):                                 # half a second later: gone
+        s.update(1 / 30, _features(4, beat=True), c)
+    assert np.abs(s.tint(_fg()).astype(int) - _fg()).max() <= 3
 
 
-def test_drop_flash_is_stronger_and_longer():
+def test_bursts_change_the_colour_never_the_shape():
+    s, c = _scene(True), _Canvas()
+    s.update(1 / 30, _features(0, beat=True), c)
+    s.update(1 / 30, _features(4, beat=True, drop=True), c)
+    out = s.tint(_fg())
+    assert out.shape == _fg().shape and out.dtype == np.uint8
+    assert not out[:, 0].any(), "a blank cell stays blank"
+    assert c.color is not None                          # the field itself is in test above
+
+
+def test_drop_burst_is_bigger_longer_and_many_coloured():
     a, b, c = _scene(True), _scene(True), _Canvas()
     for s in (a, b):
         s.update(1 / 30, _features(0, beat=True), c)
     a.update(1 / 30, _features(4, beat=True), c)
     b.update(1 / 30, _features(4, beat=True, drop=True), c)
-    base = palette.get("thermal").astype(int)
-    assert np.abs(b.own_lut().astype(int) - base).sum() > np.abs(a.own_lut().astype(int) - base).sum()
-    for _ in range(6):                                  # 0.2 s on
+    for _ in range(10):                                 # 1/3 s on
         a.update(1 / 30, _features(4, beat=True), c)
         b.update(1 / 30, _features(4, beat=True), c)
-    assert np.abs(b.own_lut().astype(int) - base).max() > np.abs(a.own_lut().astype(int) - base).max()
+    da = np.abs(a.tint(_fg()).astype(int) - _fg()).sum()
+    tb = b.tint(_fg())
+    db = np.abs(tb.astype(int) - _fg()).sum()
+    assert db > 2 * da
+    lit = tb[:, 1:].reshape(-1, 3)
+    hues = {round(colorsys.rgb_to_hsv(*(px / 255.0))[0] * 6) % 6
+            for px in lit[::37] if px.max() - px.min() > 60}
+    assert len(hues) >= 3, hues
+
+
+def test_burst_strength_follows_the_config():
+    out = []
+    for gain in (0.0, 0.5, 1.0):
+        s, c = _scene(True), _Canvas()
+        s.ctx.video_kick_burst = gain
+        s.update(1 / 30, _features(0, beat=True), c)
+        s.update(1 / 30, _features(4, beat=True), c)
+        out.append(np.abs(s.tint(_fg()).astype(int) - _fg()).sum())
+    assert out[0] == 0 and out[0] < out[1] < out[2]
+
+
+def test_no_bursts_without_clear():
+    s, c = _scene(False), _Canvas()
+    s.update(1 / 30, _features(0, beat=True), c)
+    s.update(1 / 30, _features(4, beat=True, drop=True), c)
+    assert np.array_equal(s.tint(_fg()), _fg())
 
 
 def test_clear_asks_for_quiet_fx_and_follows_brightness():
     s = _scene(True)
     assert s.quiet_fx
+    assert np.array_equal(s.own_lut(), palette.get("thermal")), "no hue flash any more"
     dim = s.own_lut(brightness=0.5).astype(int)
     assert np.abs(dim - palette.get("thermal").astype(int) // 2).max() <= 1
 
@@ -220,6 +279,169 @@ def test_quiet_fx_leaves_effects_that_were_off_alone():
     q.set(True)
     q.set(False)
     assert all(getattr(fx.cfg, k) == 0.0 for k in MOTION_FX)
+
+
+
+# -- the numbered modes -------------------------------------------------------
+
+def _run(mode, frames, fresh=False):
+    """Run a scene in `mode` through `frames` [(beat_count, drop, section,
+    tension)], returning (glyph fields, colour grids) per frame."""
+    s, c = _scene(mode, fresh), _Canvas()
+    fields, cols = [], []
+    for beat, drop, section, tension in frames:
+        f = Features(bpm=128.0, bpm_confidence=0.9, beat_count=beat,
+                     beat_pulse=1.0 if beat % 2 else 0.0, bass=0.9 if beat % 2 else 0.1,
+                     energy=0.8, tension=tension, drop_event=drop, section=section)
+        s.update(1 / 30, f, c)
+        fields.append(c.inten.copy())
+        cols.append(s.tint(np.zeros((ROWS, COLS, 3), np.uint8)).astype(int))
+    return s, fields, cols
+
+
+def _beats(n=20, drop_at=None, section="groove", tension=0.5):
+    return [(i // 2, i == drop_at, section, tension) for i in range(n)]
+
+
+def test_mode_numbers():
+    assert N_CLEAR == 9 and set(CLEAR_MODES) == set(range(9))
+    assert (clear_mode_of(True), clear_mode_of(False), clear_mode_of(4),
+            clear_mode_of(12), clear_mode_of("x")) == (8, 0, 4, 8, 0)
+    for m in range(1, 8):
+        assert CLEAR_MODES[m]["clahe"] in (1.5, 2.5, 4.0), m
+
+
+def test_every_still_mode_draws_glyphs_from_brightness_alone():
+    for mode in range(1, 9):
+        for fresh in (False, True):
+            _, fields, _ = _run(mode, _beats(drop_at=9), fresh)
+            for g in fields[1:]:
+                assert np.array_equal(g, fields[0]), mode
+
+
+def test_still_modes_play_at_1x():
+    for mode in range(1, 9):
+        s, _, _ = _run(mode, _beats(4))
+        assert s.player.speed == 1.0, mode
+    s, _, _ = _run(0, _beats(4))
+    assert s.player.speed != 1.0, "mode 0 keeps following the energy"
+
+
+def test_colour_luminance_follows_brightness():
+    """Dark cells dark, light cells light: the colour's luminance is exactly
+    the cell's brightness (between the mode's floor and ceiling)."""
+    for mode in (1, 2, 3, 4, 5, 7):
+        s, _, cols = _run(mode, _beats(6, section="break"))
+        cfg = CLEAR_MODES[mode]
+        light = s._base["light"]
+        want = cfg["floor"] + (cfg["ceil"] - cfg["floor"]) * light
+        got = luma(cols[-1] / 255.0)
+        assert np.abs(got - want).max() < 0.02, (mode, np.abs(got - want).max())
+
+
+def test_at_luma_keeps_hue_and_sets_luminance():
+    rgb = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [0.2, 0.9, 0.1]])
+    for y in (0.1, 0.5, 0.95):
+        out = at_luma(rgb, np.full(4, y))
+        assert np.allclose(luma(out), y, atol=1e-4)
+        assert out.min() >= 0 and out.max() <= 1 + 1e-6
+    assert at_luma(rgb, np.full(4, 0.3))[0].argmax() == 0, "red stays red"
+
+
+def test_mode1_mono_with_an_accent_on_the_kick():
+    s, _, cols = _run(1, _beats(3))
+    c = cols[2]                                         # a kick just landed
+    chroma = c.max(axis=2) - c.min(axis=2)
+    light = s._base["light"]
+    top = light >= np.quantile(light, 0.85)
+    assert chroma[top].mean() > 20 and chroma[~top].max() <= 2
+    s, _, cols = _run(1, [(0, False, "groove", 0.0)] * 2 + [(1, False, "groove", 0.0)]
+                      + [(1, False, "groove", 0.0)] * 20)
+    late = cols[-1]
+    assert (late.max(axis=2) - late.min(axis=2)).max() <= 3, "gone between kicks"
+
+
+def test_mode2_duotone_ignores_the_beat_and_flashes_softly_on_a_drop():
+    _, _, cols = _run(2, _beats(12))
+    assert all(np.array_equal(c, cols[2]) for c in cols[2:])
+    dark = cols[2][np.unravel_index(np.argmin(luma(cols[2] / 255.0)), (ROWS, COLS))]
+    lit = cols[2][np.unravel_index(np.argmax(luma(cols[2] / 255.0)), (ROWS, COLS))]
+    assert dark[2] > dark[0], "dark end is cold"
+    assert lit[0] >= lit[2], "light end is warm"
+    _, _, cols = _run(2, _beats(80, drop_at=10))
+    assert luma(cols[10] / 255.0).mean() > luma(cols[9] / 255.0).mean() + 0.03
+    assert np.abs(cols[-1] - cols[9]).max() <= 4, "and it fades"
+
+
+def test_mode3_changes_palette_each_phrase_with_a_fade():
+    s = _scene(3)
+    s.ctx.palette_name = "fire"
+    c = _Canvas()
+    frames = [(i // 4, False, "groove", 0.0) for i in range(0, 4 * 17)]   # 17 beats
+    out = []
+    for beat, *_ in frames:
+        s.update(1 / 30, Features(bpm=128.0, beat_count=beat), c)
+        out.append(s.tint(np.zeros((ROWS, COLS, 3), np.uint8)).astype(int))
+    assert s._pal == ["fire", "phosphor"], s._pal
+    # the phrase turned at beat 16: frame 64, then a ~2 s fade, not a cut
+    assert 0 < np.abs(out[65] - out[63]).mean() < np.abs(out[-1] - out[63]).mean() + 1
+    k = s._pal_t / CLEAR_MODES[3]["fade"]
+    assert k < 1.0, "still fading a few frames later"
+
+
+def test_mode4_shows_the_clips_real_colour_without_the_beat():
+    _, _, cols = _run(4, _beats(10))
+    c = cols[-1]
+    left, right = c[:, : COLS // 3], c[:, -COLS // 3:]
+    assert left[..., 0].mean() > left[..., 2].mean() + 15, "red half is red"
+    assert right[..., 2].mean() > right[..., 0].mean() + 15, "blue half is blue"
+    assert all(np.array_equal(x, cols[2]) for x in cols[2:])
+
+
+def test_mode5_saturation_rises_on_the_kick_only():
+    _, _, cols = _run(5, [(0, False, "groove", 0.0)] * 2 + [(1, False, "groove", 0.0)] * 25)
+    sat = [float((c.max(axis=2) - c.min(axis=2)).mean()) for c in cols]
+    assert sat[2] > sat[1] + 5, "kick"
+    assert abs(sat[-1] - sat[1]) < 1.5, "back down between beats"
+    assert np.allclose(luma(cols[2] / 255.0), luma(cols[1] / 255.0), atol=0.02), \
+        "brightness unchanged"
+
+
+def test_mode6_neon_outlines_light_up_on_the_kick():
+    s, _, cols = _run(6, [(0, False, "groove", 0.0)] * 2 + [(1, False, "groove", 0.0)] * 20)
+    edges = s._base["edges"]
+    assert edges.any() and not edges.all()
+    kick, calm = luma(cols[2] / 255.0), luma(cols[-1] / 255.0)
+    assert kick[edges].mean() > calm[edges].mean() + 0.05
+    assert calm[edges].mean() > calm[~edges].mean(), "outlines brighter than the picture"
+    assert calm[~edges].max() <= CLEAR_MODES[6]["base_ceil"] + 0.02, "picture dim"
+    e = cols[-1][edges].mean(axis=0)
+    b = cols[-1][~edges].mean(axis=0)
+    assert (e[0] > e[2]) != (b[0] > b[2]), "complementary: warm on cold"
+
+
+def test_mode7_tone_follows_the_section_smoothly():
+    s, _, cols = _run(7, [(i, False, "break", 0.0) for i in range(150)])
+    blue = cols[-1].reshape(-1, 3).mean(axis=0)
+    assert blue[2] > blue[0], "break is cold"
+    frames = [(i, False, "drop", 1.0) for i in range(150)]
+    c = _Canvas()
+    first = None
+    for beat, drop, section, tension in frames:
+        s.update(1 / 30, Features(bpm=128.0, beat_count=beat, section=section,
+                                  tension=tension), c)
+        col = s.tint(np.zeros((ROWS, COLS, 3), np.uint8)).reshape(-1, 3).mean(axis=0)
+        if first is None:
+            first = col
+    assert first[2] > first[0], "no jump: still cold right after the section turns"
+    assert col[0] > col[2], "drop is warm"
+
+
+def test_mode8_is_the_earlier_thermal_look():
+    s = _scene(8)
+    assert s.own_lut() is not None and s.quiet_fx
+    for m in range(1, 8):
+        assert _scene(m).own_lut() is None
 
 
 if __name__ == "__main__":

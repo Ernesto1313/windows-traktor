@@ -23,10 +23,16 @@ class Context:
     video_shuffle: bool = False
     #: Phrases (16 beats) between clip changes in the video scene.
     video_fragment_phrases: int = 2
-    #: Video scene: still, high-contrast, banded-colour picture, no motion FX.
-    video_clear: bool = False
-    #: ...and the palette it is coloured with.
+    #: Video scene's still mode, 0 (off) .. 8; see scenes/video_ascii.py.
+    video_clear: int = 0
+    #: ...and the palette mode 8 is coloured with.
     video_palette: str = "thermal"
+    #: ...and how strong its colour bursts are: one on each kick, a bigger
+    #: one on a drop. 0 turns one off; 1 is the default.
+    video_kick_burst: float = 1.0
+    video_drop_burst: float = 1.0
+    #: The app's palette right now (video mode 3 starts from it).
+    palette_name: str = ""
     #: Banner messages; may contain {bpm} and {section} placeholders.
     messages: list = field(default_factory=list)
 

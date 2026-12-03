@@ -190,7 +190,7 @@ class GlobalHotkeys:
     """
 
     def __init__(self, bindings: dict[str, tuple[int, bool]]):
-        """bindings: action -> (virtual-key code, repeat while held)."""
+        """bindings: action -> (virtual-key code, repeat while held[, shift])."""
         import queue
         self.bindings = dict(bindings)
         self.registered: list[str] = []
@@ -220,8 +220,9 @@ class GlobalHotkeys:
 
         names = list(self.bindings)
         for i, name in enumerate(names, start=1):
-            vk, repeat = self.bindings[name]
-            mods = MOD_CONTROL | MOD_ALT | (0 if repeat else MOD_NOREPEAT)
+            vk, repeat, *rest = self.bindings[name]
+            mods = (MOD_CONTROL | MOD_ALT | (MOD_SHIFT if rest and rest[0] else 0)
+                    | (0 if repeat else MOD_NOREPEAT))
             # hwnd NULL: the message goes to this thread's queue.
             (self.registered if u32.RegisterHotKey(None, i, mods, vk) else self.failed).append(name)
         self._ready.set()

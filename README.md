@@ -143,6 +143,7 @@ mixer.
 | **`tab`** | **preset / look menu** | | (load, save, new text scene) |
 | `r` | **record on/off** | `0` | **scene mixer on/off** |
 | `f` | fullscreen | `q`, `esc` | quit |
+| `l` / `L` | next / previous video mode | `j` | pin the video scene (auto stays on it) |
 
 Auto-switching changes scene on a **16 beat phrase boundary** when the tempo is
 locked, so transitions land musically instead of arbitrarily. A drop overrides
@@ -354,31 +355,58 @@ It reads camcorder formats the scene itself does not list (`.MOD`, `.TOD`,
 
 Through a dim, soft projector the default video look (wobbling rows on the
 bass, contrast pumping with the kick, trails and feedback on top) can turn to
-mush. `video_clear = true` trades that motion for legibility:
+mush. `video_clear` picks one of nine looks, to compare on the projector:
 
-* **Still:** rows do not wobble and the contrast does not pump. While the
-  video scene is on screen, trails, feedback zoom, chromatic aberration and
-  kick punch are held at zero, and they come back when it leaves (bloom,
-  scanlines and vignette stay). Pressing `w` meanwhile saves the real values.
-* **Contrast:** local contrast (OpenCV's CLAHE) on the decoded frame, then a
-  hard level stretch, with the 5th and 95th percentiles set to black and full.
-* **Colour separate from brightness:** the picture is posterized into five
-  bands, each a stop of `video_palette` (`thermal` by default: black, blue,
-  magenta, orange, white). The bands are cut so each holds about a fifth of the
-  picture, so a dark clip still shows every colour. Outlines go on top,
-  bright and one band up.
-* **The beat in the colour, not the shape:** each beat rotates the palette's
-  hue briefly (it fades in about a tenth of a second); a drop turns it further,
-  for longer. The picture itself does not change with the music.
+| | mode | colour | with the music | contrast |
+|---|---|---|---|---|
+| 0 | off | the original look, motion and all | everything | none |
+| 1 | mono acento | black and white | each kick tints only the brightest cells, for an instant | medium |
+| 2 | duotono | navy (dark) to cream (light) | none; a soft flash on a drop | soft |
+| 3 | paleta lenta | the current palette's ramp | a new palette each phrase, fading over ~2 s | medium |
+| 4 | color real | the clip's own colours, a little more saturated | none | medium |
+| 5 | color real + beat | as 4 | saturation rises on each kick, falls between | medium |
+| 6 | neon contornos | dim picture in one tone, outlines in the complementary colour | outlines light up on the kick | strong |
+| 7 | energia | follows the section: break cold blue, build warming, drop magenta/orange | smooth changes | medium |
+| 8 | thermal | the earlier banded look (`video_palette`), with colour rings on the beat | rings | medium |
+
+Every mode but 0 is **still**:
+
+* The glyphs come from the video's brightness alone (after local contrast,
+  OpenCV's CLAHE, and a level stretch), and the clip plays at exactly 1x. The
+  music only ever touches the colour.
+* In modes 1-5 and 7 the colour's luminance *is* the cell's brightness: dark
+  areas get dark colours, light areas light ones. Only hue and saturation
+  differ from mode to mode. (6 lifts its outlines on purpose; 8 is kept as it
+  was, to compare.)
+* Nothing outside the scene follows the music either while the video is on
+  screen: trails, feedback zoom, chromatic aberration and kick punch are held
+  at zero, bloom stops pulsing with the energy, a transition into or out of
+  the video is a plain fade (no beat-stepped wipe, breathing iris, glitch or
+  flash), and a section's brightness or ramp change waits until the video has
+  gone. All of it comes back when the video leaves. Pressing `w` meanwhile
+  saves the real values.
+
+Every mode's parameters (colours, contrast, floors, decay times) are in one
+table, `CLEAR_MODES`, at the top of `auxvj/scenes/video_ascii.py`.
 
 ```toml
 [content]
-video_clear = true
-video_palette = "thermal"    # or duotone, toxic, or any palette
+video_clear = 4              # 0..8; true still loads, as 8
+video_palette = "thermal"    # mode 8's palette
+video_kick_burst = 1.0       # mode 8: strength of the ring on each kick; 0 = off
+video_drop_burst = 1.0       # ...and of the bigger one on a drop
 ```
 
-It costs no more CPU than the default look: CLAHE and the outlines run once
-per decoded frame, and the effects it switches off are not free either.
+Live, `l` (or `ctrl+alt+l` with `--global-keys`) steps to the next mode and
+`L` (`ctrl+alt+shift+l`) to the previous one, with a large notice on screen,
+e.g. `VIDEO 4 · color real` (with the HUD on `min` or `full`); `w` saves the
+mode. `j` (`ctrl+alt+j`) pins the video scene: it cuts to it, and
+auto-switching and drops stay there until you press it again. The startup
+log says which mode a session starts in, e.g.
+`[aux] video_clear: VIDEO 4 · color real`.
+
+The picture (CLAHE, the grid, outlines, the clip's colours) is worked out once
+per decoded frame; per rendered frame only the colours are recomputed.
 
 ### Without a camera
 
@@ -646,6 +674,7 @@ run-aux.bat --global-keys
 | `Ctrl+Alt+N` / `P` | next / previous scene | `Ctrl+Alt+A` | auto-switching on/off |
 | `Ctrl+Alt+O` | next palette | `Ctrl+Alt+B` / `V` | brighter / dimmer |
 | `Ctrl+Alt+H` | HUD | `Ctrl+Alt+C` | camera on/off |
+| `Ctrl+Alt+L` / `+Shift` | next / previous video mode | `Ctrl+Alt+J` | pin the video scene |
 
 These are system-wide hotkeys for exactly those combinations, not a keyboard
 hook: Traktor still receives every other key. They are letters only because
