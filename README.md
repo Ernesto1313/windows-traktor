@@ -350,6 +350,36 @@ prep-clips.bat "%USERPROFILE%\Videos\camcorder" "%USERPROFILE%\Videos\vj-small"
 It reads camcorder formats the scene itself does not list (`.MOD`, `.TOD`,
 `.MTS`, `.VOB`, ...), and writes `.mp4` files the scene does read.
 
+#### A clear picture for projectors
+
+Through a dim, soft projector the default video look (wobbling rows on the
+bass, contrast pumping with the kick, trails and feedback on top) can turn to
+mush. `video_clear = true` trades that motion for legibility:
+
+* **Still:** rows do not wobble and the contrast does not pump. While the
+  video scene is on screen, trails, feedback zoom, chromatic aberration and
+  kick punch are held at zero, and they come back when it leaves (bloom,
+  scanlines and vignette stay). Pressing `w` meanwhile saves the real values.
+* **Contrast:** local contrast (OpenCV's CLAHE) on the decoded frame, then a
+  hard level stretch, with the 5th and 95th percentiles set to black and full.
+* **Colour separate from brightness:** the picture is posterized into five
+  bands, each a stop of `video_palette` (`thermal` by default: black, blue,
+  magenta, orange, white). The bands are cut so each holds about a fifth of the
+  picture, so a dark clip still shows every colour. Outlines go on top,
+  bright and one band up.
+* **The beat in the colour, not the shape:** each beat rotates the palette's
+  hue briefly (it fades in about a tenth of a second); a drop turns it further,
+  for longer. The picture itself does not change with the music.
+
+```toml
+[content]
+video_clear = true
+video_palette = "thermal"    # or duotone, toxic, or any palette
+```
+
+It costs no more CPU than the default look: CLAHE and the outlines run once
+per decoded frame, and the effects it switches off are not free either.
+
 ### Without a camera
 
 Pass `--no-camera`, or set `camera.enabled = false`. Auto-switching skips camera
@@ -513,6 +543,9 @@ See `presets/default.toml` for a commented example of every option.
 Palettes: `amber phosphor synthwave ice fire mono acid ultraviolet infrared cyber`
 
 Harder, colder ones for techno: `concrete blood void rust`
+
+Banded ones, where each quarter is a different hue rather than just a lighter
+one, made for `video_clear` but fine anywhere: `thermal duotone toxic`
 
 Ramps: `classic blocks long tech shade binary dots minimal`
 

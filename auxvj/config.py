@@ -105,6 +105,14 @@ class Config:
             return 2
 
     @property
+    def video_clear(self) -> bool:
+        return bool(self.get("content.video_clear", False))
+
+    @property
+    def video_palette(self) -> str:
+        return str(self.get("content.video_palette", "thermal") or "thermal")
+
+    @property
     def messages(self) -> list[str]:
         return list(self.get("content.messages", []) or [])
 

@@ -28,6 +28,55 @@ class FXConfig:
     punch: float = 0.03       # zoom-in on each kick, as a fraction of the frame
 
 
+#: The effects that move or smear the picture, as opposed to lighting it.
+MOTION_FX = ("trails", "zoom", "spin", "chroma", "punch")
+
+
+class QuietFX:
+    """Holds the motion effects at zero while a scene wants a still, legible
+    picture, and puts them back when it is gone.
+
+    `hold()` runs every frame: anything that turns a motion effect back on in
+    the meantime -- a key, the menu, a preset -- is remembered rather than
+    shown, and comes back with `release()`. `value()` is what the preset should
+    say, so `w` never saves the zeros.
+    """
+
+    def __init__(self, fx: "PostFX"):
+        self.fx = fx
+        self.saved: dict[str, float] | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.saved is not None
+
+    def hold(self) -> None:
+        cfg = self.fx.cfg
+        if self.saved is None:
+            self.saved = {}
+        for k in MOTION_FX:
+            v = float(getattr(cfg, k))
+            if v != 0.0:
+                self.saved[k] = v
+                setattr(cfg, k, 0.0)
+
+    def release(self) -> None:
+        if self.saved is None:
+            return
+        for k, v in self.saved.items():
+            setattr(self.fx.cfg, k, v)
+        self.saved = None
+        self.fx._prev = None          # no ghost of the last frame before the hold
+
+    def set(self, quiet: bool) -> None:
+        self.hold() if quiet else self.release()
+
+    def value(self, name: str) -> float:
+        if self.saved is not None and name in self.saved:
+            return self.saved[name]
+        return float(getattr(self.fx.cfg, name))
+
+
 class PostFX:
     def __init__(self, cfg: FXConfig | None = None):
         self.cfg = cfg or FXConfig()

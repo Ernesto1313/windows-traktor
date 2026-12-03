@@ -24,7 +24,7 @@ from .camera import Camera, list_cameras
 from .canvas import Canvas
 from .glyphs import RAMPS, GlyphAtlas, find_font
 from .menu import Menu
-from .postfx import FXConfig, PostFX
+from .postfx import FXConfig, PostFX, QuietFX
 from .recorder import Recorder
 from . import fastops, winsys
 from .scenes import SCENE_CLASSES, SCENES_BY_NAME, Context, TextScene, slug
@@ -276,6 +276,8 @@ class App:
             videos=(cfg.videos if cfg else []),
             video_shuffle=(cfg.video_shuffle if cfg else False),
             video_fragment_phrases=(cfg.video_fragment_phrases if cfg else 2),
+            video_clear=(cfg.video_clear if cfg else False),
+            video_palette=(cfg.video_palette if cfg else "thermal"),
             messages=(cfg.messages if cfg else []),
         )
         classes = SCENE_CLASSES
@@ -307,6 +309,7 @@ class App:
             if k != "enabled" and hasattr(fxc, k):
                 setattr(fxc, k, float(v))
         self.fx = PostFX(fxc)
+        self.quiet = QuietFX(self.fx)
         self.menu = Menu(self)
 
     # -- helpers ---------------------------------------------------------
@@ -628,11 +631,17 @@ class App:
         canvas.clear()
         canvas.active_lut = self.lut
         scene.update(dt, f, canvas)
+        lut = self.lut
+        own = getattr(scene, "own_lut", None)
+        if own is not None:
+            lut = own(self.hue, self.brightness)
+            if lut is None:
+                lut = self.lut
         ramp_from = keep = None
         if self._ramp_from is not None:
             ramp_from = self.atlas.ramp(RAMP_NAMES[self._ramp_from])
             keep = self._ramp_noise >= self._look_k
-        return canvas.resolve(self.ramp, self.lut, gamma=self.gamma,
+        return canvas.resolve(self.ramp, lut, gamma=self.gamma,
                               ramp_from=ramp_from, keep=keep)
 
     def _draw_ui_layer(self, frame: np.ndarray, f: Features) -> np.ndarray:
@@ -960,6 +969,8 @@ class App:
         self.ctx.videos = cfg.videos
         self.ctx.video_shuffle = cfg.video_shuffle
         self.ctx.video_fragment_phrases = cfg.video_fragment_phrases
+        self.ctx.video_clear = cfg.video_clear
+        self.ctx.video_palette = cfg.video_palette
         self.ctx.messages = cfg.messages
         self.section_cfg = cfg.sections
         self._last_section = ""
@@ -1011,6 +1022,7 @@ class App:
     def current_preset(self) -> dict:
         """Everything needed to reproduce what is on screen right now."""
         fx = self.fx.cfg
+        q = self.quiet.value
         data = {
             "display": {
                 "cols": int(self.args.cols), "cell": int(self.args.cell),
@@ -1023,11 +1035,13 @@ class App:
                 "ramp": RAMP_NAMES[self.ramp_i],
                 "hud": self.hud_mode,
                 "fx": {
-                    "enabled": bool(fx.enabled), "trails": round(fx.trails, 3),
+                    # Motion effects as the preset had them, not the zeros
+                    # a quiet scene may be holding them at.
+                    "enabled": bool(fx.enabled), "trails": round(q("trails"), 3),
                     "bloom": round(fx.bloom, 3), "scanlines": round(fx.scanlines, 3),
-                    "chroma": round(fx.chroma, 3), "vignette": round(fx.vignette, 3),
-                    "zoom": round(fx.zoom, 4), "spin": round(fx.spin, 3),
-                    "punch": round(fx.punch, 3),
+                    "chroma": round(q("chroma"), 3), "vignette": round(fx.vignette, 3),
+                    "zoom": round(q("zoom"), 4), "spin": round(q("spin"), 3),
+                    "punch": round(q("punch"), 3),
                 },
             },
             "transitions": {"style": self.trans_style, "drop": self.trans_drop},
@@ -1055,6 +1069,8 @@ class App:
                 "videos": list(self.ctx.videos),
                 "video_shuffle": bool(self.ctx.video_shuffle),
                 "video_fragment_phrases": int(self.ctx.video_fragment_phrases),
+                "video_clear": bool(self.ctx.video_clear),
+                "video_palette": str(self.ctx.video_palette),
                 "messages": list(self.ctx.messages),
             },
         }
@@ -1166,6 +1182,9 @@ class App:
 
             frame = (self._render_mixed(dt, f) if self.mixer_on
                      else self._render_single(dt, f))
+            # A scene that wants a still picture (video with video_clear)
+            # holds the motion effects at zero while it is the one on screen.
+            self.quiet.set(bool(getattr(self.scene, "quiet_fx", False)))
             frame = self.fx.apply(frame, beat_pulse=f.beat_pulse, energy=f.energy)
             # HUD and menu go on after the post-FX, so they never ghost, glow
             # or jump with the kick.

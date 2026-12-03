@@ -23,6 +23,10 @@ class Context:
     video_shuffle: bool = False
     #: Phrases (16 beats) between clip changes in the video scene.
     video_fragment_phrases: int = 2
+    #: Video scene: still, high-contrast, banded-colour picture, no motion FX.
+    video_clear: bool = False
+    #: ...and the palette it is coloured with.
+    video_palette: str = "thermal"
     #: Banner messages; may contain {bpm} and {section} placeholders.
     messages: list = field(default_factory=list)
 

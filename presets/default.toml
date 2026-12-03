@@ -59,6 +59,9 @@ switch_seconds = 25.0
 videos = []                                   # files, folders or globs
 video_shuffle = false                         # true: random fragments of random clips
 video_fragment_phrases = 2                    # phrases (16 beats) between clip changes
+video_clear = false                           # true: still, high-contrast, banded colour,
+                                              # beat as a colour flash, no motion post-FX
+video_palette = "thermal"                     # palette for video_clear (thermal/duotone/toxic)
 messages = ["AUX", "{bpm} BPM", "{section}"]
 
 # User-defined text scenes. Each key becomes a scene of its own, showing that
