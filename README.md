@@ -552,7 +552,7 @@ ask for one with `--audio sounddevice`, and then the HUD flags it `!MIC?`.
 3. Start on it:
 
    ```bat
-   run-aux.bat --device "Kontrol S3" --fullscreen --display 1
+   run-aux.bat --config projector720 --fullscreen --display 1
    ```
 
 On Windows "fullscreen" is a borderless window laid exactly over that display,
@@ -560,6 +560,29 @@ not exclusive fullscreen, so clicking into Traktor on the laptop screen never
 minimises it or makes it flicker. If the display is not connected, aux stays
 in a window instead of covering your screen. `f` toggles as usual. aux is DPI
 aware, so 125 % display scaling does not blur or misplace it.
+
+`presets/projector720.toml` is tuned for small LED projectors: fewer, larger,
+bold cells, high-contrast palettes, lifted brightness, and none of the effects
+a dim, soft lens swallows. It also records the Kontrol S3
+(`device = "Kontrol S3"`); change that line for another interface.
+
+### Controlling it while Traktor has the focus
+
+```bat
+run-aux.bat --global-keys
+```
+
+| key | action | key | action |
+|---|---|---|---|
+| `Ctrl+Alt+N` / `P` | next / previous scene | `Ctrl+Alt+A` | auto-switching on/off |
+| `Ctrl+Alt+O` | next palette | `Ctrl+Alt+B` / `V` | brighter / dimmer |
+| `Ctrl+Alt+H` | HUD | `Ctrl+Alt+C` | camera on/off |
+
+These are system-wide hotkeys for exactly those combinations, not a keyboard
+hook: Traktor still receives every other key. They are letters only because
+on many European layouts `Ctrl+Alt` is `AltGr`, and digits or brackets would
+take `@`, `#`, `[`, `]` away from every program. If another program already
+owns a combination, aux says so and leaves it alone.
 
 ### Sharing the laptop with Traktor
 
@@ -598,10 +621,11 @@ called `auxvj.exe` because, again, Windows will not create anything named
 2. `run-aux.bat --probe 60 --device "Kontrol S3"` with a track playing: bars
    move, BPM matches Traktor.
 3. Cue a track on headphones only, channel fader down: the bars stay empty.
-4. `run-aux.bat --device "Kontrol S3" --fullscreen --display 1`: the picture
-   fills the projector and stays there while you work in Traktor.
-5. Unplug and replug the S3: `RECONNECTING`, then the visuals come back.
-6. A ten second recording with `r` plays back with sound, in sync.
+4. `run-aux.bat --config projector720 --fullscreen --display 1 --global-keys`:
+   the picture fills the projector and stays there while you work in Traktor.
+5. `Ctrl+Alt+N` from inside Traktor changes the scene.
+6. Unplug and replug the S3: `RECONNECTING`, then the visuals come back.
+7. A ten second recording with `r` plays back with sound, in sync.
 
 > **Why is the Python package `auxvj` and not `aux`?** `AUX` is a reserved DOS
 > device name, so Windows refuses to create a file or directory called `aux`,

@@ -40,6 +40,8 @@ drop = "flash"
 
 [audio]
 target = ""
+device = "Kontrol S3"  # Windows: the DJ controller, not the default output;
+                       # change it for another interface ("" = default output)
 sensitivity = 1.0
 bpm_range = "88-176"
 
