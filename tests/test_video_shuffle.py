@@ -23,6 +23,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from auxvj.analysis import Features
 from auxvj.video import VideoPlayer, clip_duration, pick_clip, pick_start
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "tools"))
+import prep_clips  # noqa: E402
+
 
 # -- pure choices -----------------------------------------------------------
 
@@ -217,6 +221,46 @@ def test_scene_drop_cuts_and_tail_matches_fragment_length():
     # the scene set from the (quiet) energy.
     assert 0.3 < speed < 1.0
     assert abs(tails[0] - 16.0 * speed) < 1e-6, (tails, speed)
+
+
+# -- tools/prep_clips.py ----------------------------------------------------
+
+def test_prep_plan_skips_nothing_twice_and_keeps_names_apart():
+    pairs = dict(prep_clips.plan(["a.MOD", "b.mov", "b.avi", os.path.join("day2", "a.MOD")]))
+    assert pairs["a.MOD"] == "a.mp4"
+    assert pairs["b.mov"] == "b_mov.mp4" and pairs["b.avi"] == "b_avi.mp4"
+    assert pairs[os.path.join("day2", "a.MOD")] == os.path.join("day2", "a.mp4")
+
+
+def test_prep_finds_camcorder_files_and_skips_converted_ones():
+    tmp = tempfile.mkdtemp()
+    try:
+        src, dst = os.path.join(tmp, "src"), os.path.join(tmp, "dst")
+        os.makedirs(os.path.join(src, "sub"))
+        for name in ("MOV001.MOD", "MOV001.MOI", "x.jpg", os.path.join("sub", "c.MTS")):
+            open(os.path.join(src, name), "wb").close()
+        assert prep_clips.find_sources(src) == ["MOV001.MOD", os.path.join("sub", "c.MTS")]
+        os.makedirs(dst)
+        open(os.path.join(dst, "MOV001.mp4"), "wb").write(b"x")
+        # Dry run: only the missing one is listed.
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert prep_clips.main([src, dst, "--dry-run"]) == 0
+        out = buf.getvalue()
+        assert "1 already converted, 1 to do" in out and "MOV001.MOD" not in out, out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_prep_ffmpeg_arguments():
+    args = prep_clips.ffmpeg_args("ffmpeg", "in.MOD", "out.part.mp4", 640, 25, 23)
+    joined = " ".join(args)
+    for piece in ("-an", "-preset veryfast", "-g 25", "-c:v libx264", "min(640\\,iw*sar)",
+                  "bwdif=deint=interlaced"):
+        assert piece in joined, piece
+    assert args[-1] == "out.part.mp4"
 
 
 if __name__ == "__main__":

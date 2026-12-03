@@ -330,6 +330,26 @@ videos = ["~/Videos/vj-small"]
 video_shuffle = true
 ```
 
+Seeking is only quick in files with frequent keyframes. Camera footage
+usually has few, and in some containers OpenCV lands nowhere near the point
+it was asked for: on 7-minute MPEG-2 camcorder files (`.MOD`), a jump took
+0.3 s typically and up to 2 s, and landed minutes off. `tools/prep_clips.py`
+makes small copies that seek in ~15 ms (it needs ffmpeg). They are about
+640 px wide (the grid is far coarser than that anyway), deinterlaced,
+square-pixelled, H.264 with a keyframe every 25 frames, and have no audio.
+Files already converted are skipped, so you can run it again after adding
+footage:
+
+```bash
+python tools/prep_clips.py ~/Videos/camcorder ~/Videos/vj-small
+```
+```bat
+prep-clips.bat "%USERPROFILE%\Videos\camcorder" "%USERPROFILE%\Videos\vj-small"
+```
+
+It reads camcorder formats the scene itself does not list (`.MOD`, `.TOD`,
+`.MTS`, `.VOB`, ...), and writes `.mp4` files the scene does read.
+
 ### Without a camera
 
 Pass `--no-camera`, or set `camera.enabled = false`. Auto-switching skips camera
