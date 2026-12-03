@@ -577,6 +577,21 @@ rate, to a WAV next to the video, and muxes the two when you stop. That takes a
 few seconds in the background (the HUD says `saving recording...`); quitting
 waits for it.
 
+### A standalone .exe
+
+```bat
+build_exe.bat
+```
+
+builds `dist\auxvj\auxvj.exe` with PyInstaller. It is a folder, not a single
+file: copy the whole `dist\auxvj` folder wherever you like and run the exe
+from there, with the same options as `run-aux.bat`. A one-file exe would unpack
+itself to a temp folder on every start and trips antivirus far more often. The
+presets travel inside the folder; ffmpeg does not, so install it separately if
+you want to record (aux says so when you press `r` without it). The exe is
+called `auxvj.exe` because, again, Windows will not create anything named
+`aux`.
+
 ### Checklist before a gig
 
 1. `run-aux.bat --list-audio` shows the S3 with 4 channels.
