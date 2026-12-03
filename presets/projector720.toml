@@ -1,0 +1,84 @@
+# aux preset -- a cheap 720p projector.
+#
+# Small LED projectors are dim, low-contrast and soft: dark colours collapse
+# into the same grey, thin glyphs blur away and fine scanlines just make the
+# picture darker. So this preset uses fewer, larger, bold cells (sized for a
+# 1280x720 panel), palettes that run from black to near-white with bright
+# midtones, lifted gamma and brightness, and only the post-FX that survive a
+# soft lens.
+#
+# Run it with:   ./aux --config projector720 --fullscreen --display 1
+
+[display]
+cols = 100           # ~13 px wide cells at 1280x720: readable from the floor
+cell = 20
+bold = true
+fullscreen = false
+brightness = 1.3
+gamma = 0.75         # below 1 lifts the midtones a dim lamp would swallow
+fps = 30           # a soft projector hides the difference; the DJ software gets the CPU
+
+[look]
+palette = "amber"
+ramp = "classic"
+hud = "min"
+
+[look.fx]
+enabled = true
+trails = 0.5
+bloom = 0.45
+scanlines = 0.0      # they only cost light on a projector
+chroma = 0.25        # colour fringes turn to mush through a soft lens
+vignette = 0.15
+zoom = 0.01
+spin = 0.0
+punch = 0.03
+
+[transitions]
+style = "auto"
+drop = "flash"
+
+[audio]
+target = ""
+sensitivity = 1.0
+bpm_range = "88-176"
+
+[camera]
+enabled = true
+index = 0
+
+[scenes]
+enabled = ["tunnel", "spectrum", "camera", "grid", "rings", "strobe",
+           "glitch", "ridges", "kaleido", "contours", "plasma", "matrix",
+           "starfield", "waveform", "hexdump", "life", "banner", "video"]
+start = "tunnel"
+auto = true
+switch_phrases = 2
+switch_seconds = 25.0
+
+[content]
+videos = []
+messages = ["AUX", "{bpm} BPM", "{section}"]
+
+# High-contrast palettes only: each one reaches near-white, and none spends
+# its lower half in dark blues or greys that a dim projector renders as black.
+[sections.break]
+transition = "dissolve"
+palette = "ice"
+scenes = ["plasma", "waveform", "life"]
+
+[sections.build]
+transition = "glitch"
+palette = "fire"
+scenes = ["rings", "kaleido", "ridges", "contours"]
+
+[sections.drop]
+transition = "iris"
+palette = "mono"
+brightness = 1.5
+scenes = ["tunnel", "starfield", "strobe", "glitch", "grid"]
+
+[sections.groove]
+transition = "wipe"
+palette = "acid"
+scenes = ["tunnel", "spectrum", "ridges", "camera", "matrix", "grid"]

@@ -43,6 +43,7 @@ ARG_MAP = {
     "display.brightness": "brightness",
     "display.gamma": "gamma",
     "display.font": "font",
+    "display.bold": "bold",
     "look.palette": "palette",
     "look.ramp": "ramp",
     "look.hud": "hud",

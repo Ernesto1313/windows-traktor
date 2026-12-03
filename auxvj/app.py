@@ -965,7 +965,7 @@ class App:
                 "cols": int(self.args.cols), "cell": int(self.args.cell),
                 "fullscreen": bool(self.fullscreen), "display": int(self.args.display),
                 "fps": int(self.args.fps), "brightness": round(float(self.brightness), 3),
-                "gamma": round(float(self.gamma), 3),
+                "gamma": round(float(self.gamma), 3), "bold": bool(self.args.bold),
             },
             "look": {
                 "palette": palette.PALETTE_NAMES[self.palette_i],
