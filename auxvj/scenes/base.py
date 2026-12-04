@@ -46,6 +46,10 @@ class Context:
 class Scene:
     name = "scene"
     wants_camera = False
+    #: False: the app holds the motion post-FX (trails, feedback zoom, chroma,
+    #: kick punch) at zero while the scene is on screen -- for scenes that
+    #: shape every hit themselves and need it gone before the next one.
+    motion_fx = True
     #: Short line shown in the HUD.
     blurb = ""
 

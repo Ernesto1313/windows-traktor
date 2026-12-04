@@ -397,6 +397,12 @@ class App:
             return [self.scene]
         return [self.scene] + ([self.prev_scene] if self.prev_scene is not None else [])
 
+    def motion_held(self) -> bool:
+        """True while a scene on screen wants the motion post-FX held off: a
+        still video, or a scene with motion_fx = False (the pulse pack)."""
+        return any(self._is_still(s) or not getattr(s, "motion_fx", True)
+                   for s in self._shown_scenes())
+
     def still(self) -> bool:
         """True while a still scene is on screen, even half-way through a
         transition: then nothing outside it may move with the music either."""
@@ -1349,7 +1355,7 @@ class App:
             # holds the motion effects at zero while it is on screen, and the
             # rest -- bloom, chroma -- stops following the beat and the energy.
             still = self.still()
-            self.quiet.set(still)
+            self.quiet.set(self.motion_held())
             if still:
                 frame = self.fx.apply(frame, beat_pulse=0.0, energy=0.5)
             else:

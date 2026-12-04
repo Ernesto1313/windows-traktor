@@ -88,6 +88,7 @@ class Features:
     drive: float = 0.0          # section ceiling x kick: what pulse scenes run on
     kick_count: int = 0         # +1 per detected kick
     drop_glow: float = 0.0      # 1 on a drop, easing to 0 over ~16 bars
+    drive_hold: float = 0.0     # drive over kick_hold: the last hit, held
     waveform: np.ndarray = field(default_factory=lambda: np.zeros(512, np.float32))
     stereo: np.ndarray = field(default_factory=lambda: np.zeros((512, 2), np.float32))
 
@@ -356,7 +357,7 @@ class Analyzer:
             drop_event=self._struct.drop_event, build_time=self._struct.build_time,
             since_drop=self._struct.since_drop,
             kick=dyn.kick, kick_hold=dyn.kick_hold, level=dyn.level, drive=dyn.drive,
-            kick_count=dyn.kick_count, drop_glow=dyn.drop_glow,
+            kick_count=dyn.kick_count, drop_glow=dyn.drop_glow, drive_hold=dyn.drive_hold,
             waveform=wf.copy(), stereo=st.copy(),
         )
         with self._lock:

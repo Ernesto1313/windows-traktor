@@ -25,6 +25,8 @@ Per analysis hop (~94 per second) this produces:
              low, build rising with tension, drop 1 and boosted by
              drop_glow; a long groove's ceiling tires from 1 to 0.75 over 32
              bars, so the next drop stands out against it.
+  drive_hold the same over kick_hold: how hard the last kick hit, held for
+             ~1/4 beat -- what a scene reads when it sees a new kick_count.
   kick_count increments on every detected kick; a scene compares it with the
              last value it saw, so a kick is never missed between frames.
 
@@ -124,6 +126,7 @@ class DynState:
     kick_event: bool = False
     drop_glow: float = 0.0
     ceiling: float = 0.0
+    drive_hold: float = 0.0
 
 
 def fatigue(bars: float) -> float:
@@ -344,6 +347,7 @@ class Dynamics:
         st.ceiling = self._gain
         boost = 1.0 + DROP_BOOST * st.drop_glow
         st.drive = float(np.clip(self._gain * st.kick * boost, 0.0, 1.0))
+        st.drive_hold = float(np.clip(self._gain * st.kick_hold * boost, 0.0, 1.0))
         return st
 
     @property

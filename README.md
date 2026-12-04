@@ -451,6 +451,28 @@ than real time.
 section and tension; `level` (and, in grey, the 15 s-normalised bass); `kick`
 with `kick_hold` and a tick per beat; `drive`; `beat_pulse`.
 
+### The pulse pack
+
+Seven scenes, `pulse_*`, that run on the dynamics above instead of the 15 s
+bands, with one rule: a break is minimal and calm, a build rises, a drop is
+the most, and every kick is a hit that has fallen away before the next one.
+Strong hits light a region (a ring, a bar, a band), never the whole screen.
+While one is on screen the motion post-FX (trails, feedback zoom, chroma,
+kick punch) are held off: they would smear each hit into the next.
+
+| scene | |
+|---|---|
+| `pulse_meter` | equaliser bars against long-memory band levels, peak lines that fall slowly; the bass bars ride the kick |
+| `pulse_rings` | one ring per kick, gone before the next; dark between; several per kick in a drop; the roll's ticks in a build |
+| `pulse_tunnel` | a tunnel that steps one ring forward per kick and creeps in a break |
+| `pulse_build` | a gauge that fills with the build's tension, a ring that ticks the roll (1/4, 1/8, 1/16), and bursts on the drop |
+| `pulse_scope` | an oscilloscope, a hairline in the calm and thick on each kick |
+| `pulse_stars` | the starfield, jumping forward on each kick, drifting in a break |
+| `pulse_grid` | the perspective floor, one tile per kick, a line racing out of the horizon |
+
+Their shared pieces (what "calm" means, the resting brightness, the roll's
+speed by tension, kick events) are in `auxvj/scenes/pulse_common.py`.
+
 ### Flash safety
 
 Whatever the scene, the whole screen never flashes more than three times a

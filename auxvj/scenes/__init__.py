@@ -11,6 +11,13 @@ from .kaleido import Kaleido
 from .life import Life
 from .matrix import Matrix
 from .plasma import Plasma
+from .pulse_build import PulseBuild
+from .pulse_grid import PulseGrid
+from .pulse_meter import PulseMeter
+from .pulse_rings import PulseRings
+from .pulse_scope import PulseScope
+from .pulse_stars import PulseStars
+from .pulse_tunnel import PulseTunnel
 from .ridges import Ridges
 from .rings import Rings
 from .spectrum import Spectrum
@@ -40,6 +47,14 @@ SCENE_CLASSES = [
     Life,
     Banner,
     VideoAscii,
+    # The pulse pack (pulse_common.py): runs on the long-memory dynamics.
+    PulseMeter,
+    PulseRings,
+    PulseTunnel,
+    PulseBuild,
+    PulseScope,
+    PulseStars,
+    PulseGrid,
 ]
 
 SCENES_BY_NAME = {c.name: c for c in SCENE_CLASSES}
