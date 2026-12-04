@@ -27,6 +27,7 @@ from .menu import Menu
 from .postfx import FXConfig, PostFX, QuietFX
 from .recorder import Recorder
 from .dynamics import KICK_DECAY_BEATS
+from .dynrec import WavTap, run_replay
 from .safety import FlashGuard
 from . import fastops, winsys
 from .scenes import SCENE_CLASSES, SCENES_BY_NAME, Context, TextScene, slug
@@ -280,6 +281,7 @@ class App:
             print(f"[audio] WARNING: {getattr(self.source, 'target', '?')} is not a "
                   f"monitor source -- this is probably a microphone, not the mix.",
                   file=sys.stderr)
+        self.dyn_wav = start_dyn_wav(self.args, self.source)
         self.source.start()
         self.analyzer = Analyzer(self.source, sensitivity=self.args.sensitivity,
                                  bpm_range=self.args.bpm_range,
@@ -1387,6 +1389,7 @@ class App:
             self.source.stop()
         except Exception:
             pass
+        stop_dyn_wav(getattr(self, "dyn_wav", None))
         if self.camera:
             self.camera.stop()
         self.pygame.quit()
@@ -1424,6 +1427,12 @@ def build_parser() -> argparse.ArgumentParser:
       help="write kick, kick_hold, level, drive, section, tension, beat_pulse and "
            "bass to a CSV, one row per analysis hop; plot it with "
            "tools/plot_dynamics.py")
+    a("--dyn-wav", default=None, metavar="FILE.wav",
+      help="also record the captured audio (WASAPI, at its native rate) to a WAV, "
+           "to replay later with --dyn-replay")
+    a("--dyn-replay", default=None, metavar="FILE.wav",
+      help="no window: run a WAV through the analyser offline, as fast as "
+           "possible, and write --dyn-log (default: FILE.csv), then exit")
 
     a("--camera", type=int, default=0, help="camera index (default 0)")
     a("--no-camera", action="store_true", help="never open a camera")
@@ -1529,6 +1538,26 @@ def channels_arg(spec: str) -> tuple[int, int]:
         raise argparse.ArgumentTypeError(str(exc))
 
 
+def start_dyn_wav(args, source) -> WavTap | None:
+    if not args.dyn_wav:
+        return None
+    tap = WavTap(args.dyn_wav, source)
+    if tap.start():
+        print(f"[aux] recording the analysed audio to {args.dyn_wav}")
+        return tap
+    print(f"[aux] {tap.error}", file=sys.stderr)
+    return None
+
+
+def stop_dyn_wav(tap: WavTap | None) -> None:
+    if tap is None:
+        return
+    tap.stop()
+    rate = tap._rate or 1
+    print(f"[aux] {tap.path}: {tap.frames / rate:.0f} s"
+          + (f"  (error: {tap.error})" if tap.error else ""))
+
+
 def list_audio_windows() -> None:
     try:
         loopbacks, default = list_wasapi_loopbacks()
@@ -1571,6 +1600,7 @@ def run_probe(args) -> int:
               file=sys.stderr)
     print("play something through your speakers now (ctrl-c to stop)\n")
 
+    dyn_wav = start_dyn_wav(args, source)
     source.start()
     analyzer = Analyzer(source, sensitivity=args.sensitivity, bpm_range=args.bpm_range,
                         kick_decay=args.kick_decay, dyn_log=args.dyn_log)
@@ -1599,6 +1629,7 @@ def run_probe(args) -> int:
     f = analyzer.get()
     analyzer.stop()
     source.stop()
+    stop_dyn_wav(dyn_wav)
 
     print()
     if source.error:
@@ -1664,6 +1695,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
+    if args.dyn_replay:
+        return run_replay(args)
     if args.probe is not None:
         return run_probe(args)
 

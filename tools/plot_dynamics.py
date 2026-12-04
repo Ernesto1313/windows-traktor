@@ -61,7 +61,8 @@ def plot(d: dict[str, np.ndarray], start: float | None, end: float | None,
         pps = min(60.0, max(8.0, 16000.0 / span))
     w_plot = int(min(30000, max(400, span * pps)))
     lanes = [("section / tension", None), ("level  (grey: bass, 15 s norm.)", None),
-             ("kick / kick_hold", None), ("drive", None), ("beat_pulse", None)]
+             ("kick / kick_hold", None), ("drive  (red: drop_glow)", None),
+             ("beat_pulse", None)]
     h = TOP + len(lanes) * (LANE_H + GAP) + 30
     w = LEFT + w_plot + RIGHT
     img = np.full((h, w, 3), BG, np.uint8)
@@ -131,6 +132,8 @@ def plot(d: dict[str, np.ndarray], start: float | None, end: float | None,
         cv2.line(img, (int(x[b]), base - 10), (int(x[b]), base), (0, 255, 255), 1)
 
     # lanes 3, 4
+    if "drop_glow" in d:
+        line(3, d["drop_glow"], (60, 60, 230), 1)
     line(3, d["drive"], (90, 255, 140), 2)
     line(4, d["beat_pulse"], (200, 160, 255), 1)
     return img

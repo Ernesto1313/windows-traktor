@@ -10,14 +10,20 @@ Per analysis hop (~94 per second) this produces:
 
   kick       the kick's envelope (sub + bass): instant attack, exponential
              fall that reaches ~10 % after `kick_decay` beats. Its height is
-             the kick's strength relative to the strong kicks of the last
-             few minutes (the drop's), not to the last second.
+             the kick's strength relative to the last 64 kicks (90th
+             percentile), not to the last second. Counted in kicks, not in
+             time: a break has none, so it cannot lower the reference, and
+             a new, quieter track is at full height again after ~64 kicks.
   kick_hold  a peak line over it: held ~1/4 beat, then falling slowly.
-  level      overall power relative to the loudest of the last ~3 min
-             (95th percentile): break ~0.2, build rising, drop ~1.
-  drive      what the pulse scenes run on: a ceiling per section (break low,
-             build rising with tension, drop full) times the kick, so it
-             peaks on each kick and sinks between them.
+  level      overall power relative to how loud it was while a kick was
+             playing, over the last ~32 s of kicked music: break ~0.2,
+             build rising, drop and groove ~1.
+  drop_glow  1 on a drop, easing to 0 over ~16 bars.
+  drive      what the pulse scenes run on: a ceiling per section times the
+             kick, so it peaks on each kick and sinks between them. Break
+             low, build rising with tension, drop 1 and boosted by
+             drop_glow; a long groove's ceiling tires from 1 to 0.75 over 32
+             bars, so the next drop stands out against it.
   kick_count increments on every detected kick; a scene compares it with the
              last value it saw, so a kick is never missed between frames.
 
@@ -45,42 +51,57 @@ ONSET_K = 3.0
 #: After an onset, the attack keeps climbing to the true peak for this long (s).
 ATTACK_WINDOW = 0.05
 #: No second kick within this share of a beat (no flams, no double counts).
-REFRACTORY_BEATS = 0.45
+REFRACTORY_BEATS = 0.6
 #: The kick's own grid. An offbeat bassline rises in the same band as the
 #: kick, and the analyser's beat clock is pulled between both (it locks to
 #: every strong onset, hats included), so it cannot tell them apart. Instead
 #: every candidate's place within the beat goes into a circular histogram,
-#: weighted by how hard it hit; the kick is the phase that dominates it.
+#: weighted by how hard it hit; the kick is the phase that dominates it, and
+#: only candidates within GRID_REACH bins of that peak count. In a build the
+#: roll fills every position; the kick's phase still holds the most.
 GRID_BINS = 16
-GRID_TAU = 8.0          # s: how long the histogram remembers
+GRID_TAU = 16.0         # s: how long the histogram remembers
 GRID_MIN = 6.0          # candidates (decayed) before the grid is trusted
-GRID_KEEP = 0.5         # a kick's phase holds >= this share of the strongest
+GRID_REACH = 1.5        # bins either side of the peak (1 bin = 1/16 beat)
 #: Candidates closer than this share of a beat are one onset.
 CANDIDATE_GAP_BEATS = 0.2
-#: Kick strengths remembered for the reference (s), and its percentile.
-KICK_MEMORY = 180.0
+#: Kicks remembered for the reference, and its percentile.
+KICK_REF_N = 64
 KICK_REF_PCT = 90.0
 #: Below this many remembered kicks the reference is simply the strongest.
 KICK_REF_MIN_N = 8
 #: Peak line: held for this share of a beat, then falls this much per beat.
 HOLD_BEATS = 0.25
 HOLD_FALL_PER_BEAT = 0.5
-#: Level: power smoothing (s), memory (s), its sampling rate (Hz), percentile.
+#: Level: power smoothing (s); the reference is sampled LEVEL_RATE times a
+#: second, only while a kick has played in the last LEVEL_KICKED_BEATS
+#: beats, and keeps LEVEL_REF_N samples (~32 s of kicked music).
 LEVEL_TAU = 1.2
-LEVEL_MEMORY = 180.0
 LEVEL_RATE = 4.0
-LEVEL_REF_PCT = 95.0
+LEVEL_KICKED_BEATS = 2.0
+LEVEL_REF_N = 128
+LEVEL_REF_PCT = 90.0
+#: drop_glow: falls from 1 to 0 over this many bars, smoothly (cosine).
+DROP_GLOW_BARS = 16.0
+#: ...and lifts drive by up to this share while it lasts.
+DROP_BOOST = 0.3
+#: A groove's ceiling tires from 1 to FATIGUE_FLOOR over FATIGUE_BARS; a drop
+#: rests it. A groove that comes back after a break without a detected drop
+#: starts at most FATIGUE_REENTRY_BARS tired: high, but under a real drop.
+FATIGUE_BARS = 32.0
+FATIGUE_FLOOR = 0.75
+FATIGUE_REENTRY_BARS = 12.0
 #: Below this RMS (full scale 1.0) it is silence: level and kicks are 0.
 SILENCE_RMS = 1e-4
 #: drive's ceiling per section; build goes from BUILD_LO to BUILD_HI with
 #: tension. The structure tracker calls a drop a drop for 5 s and the rest of
-#: the track "groove", so a groove's ceiling follows the level: a full-power
-#: groove after the drop is as high as the drop, a thin one is not.
+#: the track "groove"; a groove's ceiling tires with time (see FATIGUE_*). A
+#: thin groove needs no ceiling of its own: its kicks are already smaller.
 SECTION_GAIN = {"intro": 0.15, "break": 0.2, "drop": 1.0}
 BUILD_LO, BUILD_HI = 0.3, 0.9
-GROOVE_LO, GROOVE_HI = 0.35, 1.0
-#: The ceiling eases between sections (s); into a drop it snaps.
-GAIN_TAU, GAIN_TAU_DROP = 0.6, 0.03
+#: The ceiling eases down and between quiet sections (s); up into a drop or
+#: a groove -- the kick coming back -- it snaps.
+GAIN_TAU, GAIN_TAU_SNAP = 0.6, 0.03
 
 
 @dataclass
@@ -91,15 +112,28 @@ class DynState:
     drive: float = 0.0
     kick_count: int = 0
     kick_event: bool = False
+    drop_glow: float = 0.0
+    ceiling: float = 0.0
 
 
-def section_gain(section: str, tension: float, level: float = 1.0) -> float:
+def fatigue(bars: float) -> float:
+    """A groove's ceiling after `bars` bars without a drop."""
+    return 1.0 - (1.0 - FATIGUE_FLOOR) * min(1.0, max(0.0, bars) / FATIGUE_BARS)
+
+
+def glow(bars: float) -> float:
+    """drop_glow `bars` bars after a drop: 1 -> 0, cosine-shaped."""
+    x = min(1.0, max(0.0, bars) / DROP_GLOW_BARS)
+    return 0.5 * (1.0 + math.cos(math.pi * x))
+
+
+def section_gain(section: str, tension: float, tired: float = 1.0) -> float:
     if section == "build":
         t = float(np.clip(tension, 0.0, 1.0))
         return BUILD_LO + (BUILD_HI - BUILD_LO) * t
     if section in SECTION_GAIN:
         return SECTION_GAIN[section]
-    return GROOVE_LO + (GROOVE_HI - GROOVE_LO) * float(np.clip(level, 0.0, 1.0))
+    return tired                                  # groove
 
 
 def decay_tau(period: float, decay_beats: float) -> float:
@@ -127,28 +161,30 @@ class Dynamics:
         self._peak = 0.0                  # height of the current kick, 0..1
         self._peak_raw = 0.0              # ...and in raw low-band amplitude
         self._since_peak = math.inf
-        self._kicks: deque[tuple[float, float]] = deque()   # (time, raw strength)
+        self._kicks: deque[float] = deque(maxlen=KICK_REF_N)   # raw strengths
         self._kick_ref = 0.0
         # peak line
         self._hold = 0.0
         self._hold_age = math.inf
         # level
         self._pow = 0.0
-        self._pow_hist: deque[float] = deque(maxlen=int(LEVEL_MEMORY * LEVEL_RATE))
+        self._pow_hist: deque[float] = deque(maxlen=LEVEL_REF_N)
         self._pow_ref = 0.0
+        self._pow_max = 0.0               # reference until a kick has played
         self._since_level = 0.0
         # drive
         self._gain = SECTION_GAIN["intro"]
+        self._glow_bars = math.inf        # bars since the last drop
+        self._groove_bars = 0.0           # bars of groove since the last drop
+        self._section = "intro"
         self.state.drive = 0.0
 
     # -- the kick ---------------------------------------------------------
     def _update_ref(self) -> None:
-        while self._kicks and self.t - self._kicks[0][0] > KICK_MEMORY:
-            self._kicks.popleft()
         if not self._kicks:
             self._kick_ref = 0.0
             return
-        vals = np.fromiter((v for _, v in self._kicks), np.float64, len(self._kicks))
+        vals = np.fromiter(self._kicks, np.float64, len(self._kicks))
         if len(vals) < KICK_REF_MIN_N:
             self._kick_ref = float(vals.max())
         else:
@@ -164,7 +200,9 @@ class Dynamics:
         b = int(self._kphase * GRID_BINS) % GRID_BINS
         g = self._grid
         smooth = g + 0.5 * (np.roll(g, 1) + np.roll(g, -1))
-        ok = self._grid_n < GRID_MIN or smooth[b] >= GRID_KEEP * float(smooth.max())
+        peak = int(np.argmax(smooth))
+        d = abs(b - peak) % GRID_BINS
+        ok = self._grid_n < GRID_MIN or min(d, GRID_BINS - d) <= GRID_REACH
         g[b] += weight
         self._grid_n += 1.0
         return ok
@@ -201,7 +239,7 @@ class Dynamics:
             self._last_kick = self.t
             self._attack_until = self.t + ATTACK_WINDOW
             self._peak_raw = low
-            self._kicks.append((self.t, low))
+            self._kicks.append(low)
             st.kick_count += 1
             st.kick_event = True
             self._since_peak = 0.0
@@ -210,7 +248,7 @@ class Dynamics:
             # climbing to the real peak, and remember the real strength.
             self._peak_raw = low
             if self._kicks:
-                self._kicks[-1] = (self._kicks[-1][0], low)
+                self._kicks[-1] = low
             self._since_peak = 0.0
         else:
             self._since_peak += self.dt
@@ -235,7 +273,7 @@ class Dynamics:
         st.kick_hold = self._hold
 
     # -- the level --------------------------------------------------------
-    def _level(self, rms: float, silent: bool) -> None:
+    def _level(self, rms: float, silent: bool, period: float) -> None:
         p = 0.0 if silent else rms * rms
         # Silence (between tracks, a stop) lets go quickly.
         a = 1.0 - math.exp(-self.dt / (0.3 if silent else LEVEL_TAU))
@@ -243,30 +281,54 @@ class Dynamics:
         self._since_level += self.dt
         if self._since_level >= 1.0 / LEVEL_RATE:
             self._since_level = 0.0
-            if not silent:                 # silence between tracks is no reference
+            kicked = self.t - self._last_kick <= LEVEL_KICKED_BEATS * period
+            # Only music with a kick is a reference: a break, a silence
+            # between tracks or an ambient intro never lowers it.
+            if kicked and not silent:
                 self._pow_hist.append(self._pow)
-            if self._pow_hist:
                 self._pow_ref = float(np.percentile(
                     np.fromiter(self._pow_hist, np.float64, len(self._pow_hist)),
                     LEVEL_REF_PCT))
-        ref = max(self._pow_ref, self._pow)
+        self._pow_max = max(self._pow_max, self._pow)
+        ref = max(self._pow_ref if self._pow_hist else self._pow_max, self._pow)
         self.state.level = float(np.clip(self._pow / ref, 0.0, 1.0)) if ref > 1e-12 else 0.0
 
     # -- per hop ----------------------------------------------------------
+    def _shape(self, section: str, drop_event: bool, period: float) -> float:
+        """drop_glow and the groove's tiredness; returns the tiredness."""
+        bars = self.dt / (4.0 * period)
+        if drop_event:
+            self._glow_bars = 0.0
+            self._groove_bars = 0.0
+        else:
+            self._glow_bars += bars
+        if section == "groove" and self._section in ("break", "build", "intro"):
+            self._groove_bars = min(self._groove_bars, FATIGUE_REENTRY_BARS)
+        if section in ("groove", "drop"):
+            self._groove_bars += bars
+        self._section = section
+        self.state.drop_glow = glow(self._glow_bars) if math.isfinite(self._glow_bars) else 0.0
+        return fatigue(self._groove_bars)
+
     def update(self, low: float, rms: float, period: float, section: str,
-               tension: float) -> DynState:
+               tension: float, drop_event: bool = False) -> DynState:
         """One analysis hop. `low`: linear sub+bass amplitude; `rms`: block
-        RMS; `period`: beat period in s (0 if unknown)."""
+        RMS; `period`: beat period in s (0 if unknown); `drop_event`: the
+        structure tracker's one-hop drop flag."""
         self.t += self.dt
         period = period if period and period > 0 else DEFAULT_PERIOD
         silent = rms < SILENCE_RMS
         self._kick(low, period, silent)
-        self._level(rms, silent)
-        target = section_gain(section, tension, self.state.level)
-        tau = GAIN_TAU_DROP if section == "drop" else GAIN_TAU
-        self._gain += (target - self._gain) * (1.0 - math.exp(-self.dt / tau))
+        self._level(rms, silent, period)
+        tired = self._shape(section, drop_event, period)
         st = self.state
-        st.drive = float(np.clip(self._gain * st.kick, 0.0, 1.0))
+        target = section_gain(section, tension, tired)
+        snap = drop_event or (section in ("drop", "groove") and target > self._gain)
+        tau = GAIN_TAU_SNAP if snap else GAIN_TAU
+        self._gain += (target - self._gain) * (1.0 - math.exp(-self.dt / tau))
+        st.ceiling = self._gain
+        boost = 1.0 + DROP_BOOST * st.drop_glow
+        st.drive = float(np.clip(self._gain * st.kick * boost, 0.0, 1.0))
         return st
 
     @property
@@ -276,7 +338,7 @@ class Dynamics:
 
 #: Columns of the --dyn-log CSV, in order.
 LOG_COLUMNS = ("t", "section", "tension", "beat_pulse", "bass", "beat_count",
-               "kick", "kick_hold", "level", "drive", "kick_count")
+               "kick", "kick_hold", "level", "drive", "kick_count", "drop_glow")
 
 
 class DynLog:
@@ -292,7 +354,7 @@ class DynLog:
         self._fh.write(
             f"{t:.4f},{f.section},{f.tension:.4f},{f.beat_pulse:.4f},{f.bass:.4f},"
             f"{f.beat_count},{f.kick:.4f},{f.kick_hold:.4f},{f.level:.4f},"
-            f"{f.drive:.4f},{f.kick_count}\n")
+            f"{f.drive:.4f},{f.kick_count},{f.drop_glow:.4f}\n")
         self._n += 1
         if self._n % 100 == 0:
             self._fh.flush()

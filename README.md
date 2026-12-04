@@ -418,20 +418,34 @@ memory, for the pulse scenes:
 
 * `kick`: the kick's envelope (sub + bass), instant attack, down to ~10 %
   after `audio.kick_decay` beats (default 0.8; `--kick-decay`). Its height is
-  relative to the strong kicks of the last ~3 min, not the last second.
+  relative to the last 64 kicks (90th percentile). Counted in kicks, not
+  time: a break has none and cannot lower it, and a new, quieter track is
+  back to full height after ~64 kicks.
 * `kick_hold`: a peak line over it, held ~1/4 beat, then falling slowly.
-* `level`: power relative to the loudest of the last ~3 min. Break ~0.2,
-  drop ~1.
-* `drive`: a ceiling per section (break low, build rising with tension, drop
-  and full-power groove at 1) times `kick`.
+* `level`: power relative to how loud the last ~32 s of music *with a kick*
+  were. Break ~0.2, drop and groove ~1.
+* `drop_glow`: 1 on a drop, easing to 0 over ~16 bars.
+* `drive`: a ceiling per section times `kick`: break low, build rising with
+  tension, drop 1 and lifted by `drop_glow`. A long groove's ceiling tires
+  from 1 to 0.75 over 32 bars, so the next drop stands out.
 
 To check them against your own tracks:
 
 ```
-run-aux.bat --probe 400 --device "Kontrol S3" --dyn-log set.csv
+run-aux.bat --probe 400 --device "Kontrol S3" --dyn-log set.csv --dyn-wav set.wav
 .venv\Scripts\python tools\plot_dynamics.py set.csv                       # -> set.png
 .venv\Scripts\python tools\plot_dynamics.py set.csv --start 95 --end 105  # zoom on some kicks
 ```
+
+`--dyn-wav` keeps the captured audio (WASAPI, native rate, 16-bit). After a
+change to the engine, run it again without playing anything:
+
+```
+.venv\Scripts\python -m auxvj --dyn-replay set.wav --dyn-log set2.csv
+```
+
+The replay goes through the same resampler and analyser as live, ~9x faster
+than real time.
 
 `--dyn-log` also works with the visuals running. The PNG shows, per lane:
 section and tension; `level` (and, in grey, the 15 s-normalised bass); `kick`

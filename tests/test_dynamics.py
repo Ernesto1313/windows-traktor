@@ -222,7 +222,7 @@ def test_kick_height_is_relative_to_the_strong_kicks_not_the_last_second():
 def test_drive_follows_the_section():
     assert section_gain("break", 0.0) < section_gain("build", 0.2) < \
         section_gain("build", 0.9) < section_gain("drop", 1.0) == 1.0
-    assert section_gain("groove", 0.5, 0.2) < section_gain("groove", 0.5, 1.0) == 1.0
+    assert section_gain("groove", 0.5, 0.8) < section_gain("groove", 0.5) == 1.0
     rate = 100.0
     out = {}
     for sec in ("break", "build", "drop"):
@@ -259,6 +259,131 @@ def test_dyn_log_writes_one_row_per_hop():
     png = path[:-4] + ".png"
     assert plot_dynamics.main([path, "-o", png]) == 0
     assert os.path.getsize(png) > 1000
+
+
+
+# -- references counted in kicks; drop glow; tired grooves ---------------------
+
+def _pulses(d, seconds, amp, rms, section="groove", rate=100.0, period=0.5,
+            drop_at=None, fills=0.0):
+    """Feed `seconds` of kicks (one per period, height `amp`) and return the
+    kick peaks and drive peaks per beat. `fills`: low-band hits of that
+    height on the three 16ths after each kick."""
+    per = int(period * rate)
+    kp, dp = [], []
+    best_k = best_d = 0.0
+    for i in range(int(seconds * rate)):
+        ph = i % per
+        q = per // 4
+        if ph < 3:
+            low = amp
+        elif fills and ph % q < 3:
+            low = fills
+        else:
+            low = 0.05 * max(amp, 0.1)
+        d.update(low, rms, period, section, 0.5, drop_event=(i == drop_at))
+        best_k, best_d = max(best_k, d.state.kick), max(best_d, d.state.drive)
+        if ph == per - 1:
+            kp.append(best_k)
+            dp.append(best_d)
+            best_k = best_d = 0.0
+    return kp, dp
+
+
+def test_a_break_does_not_lower_the_reference():
+    d = Dynamics(100.0)
+    _pulses(d, 40, 1.0, 0.3)                           # 80 kicks
+    for _ in range(int(90 * 100)):                     # 90 s break: pads, no kick
+        d.update(0.02, 0.12, 0.5, "break", 0.15)
+    assert d.state.level < 0.3, d.state.level
+    kp, _ = _pulses(d, 3, 1.0, 0.3)
+    assert min(kp[1:]) > 0.9, kp
+    assert d.state.level > 0.85, d.state.level
+
+
+def test_a_quieter_track_is_back_to_full_height_within_64_kicks():
+    d = Dynamics(100.0)
+    _pulses(d, 60, 1.0, 0.3)
+    kp, _ = _pulses(d, 40, 0.5, 0.15)                  # 80 kicks of a quieter track
+    assert kp[2] < 0.6, kp[2]                          # at first: smaller
+    assert min(kp[-10:]) > 0.9, kp[-10:]               # after ~64 kicks: full height
+    assert d.state.level > 0.85, d.state.level
+
+
+def test_drop_glow_shape():
+    d = Dynamics(100.0)
+    period = 0.5                                       # 1 bar = 2 s
+    _pulses(d, 2, 1.0, 0.3, drop_at=10)
+    assert d.state.drop_glow > 0.95
+    _pulses(d, 14, 1.0, 0.3)                           # ~8 bars after the drop
+    assert 0.35 < d.state.drop_glow < 0.65, d.state.drop_glow
+    _pulses(d, 18, 1.0, 0.3)                           # 16 bars on
+    assert d.state.drop_glow < 0.02
+
+
+def test_the_drop_is_higher_than_a_long_groove_before_it():
+    d = Dynamics(100.0)
+    _, groove = _pulses(d, 80, 1.0, 0.3)               # 40 bars of groove
+    _, drop = _pulses(d, 8, 1.0, 0.3, section="drop", drop_at=5)
+    late = float(np.median(groove[-8:]))
+    assert 0.7 < late < 0.82, late                     # tired to ~0.75
+    assert float(np.median(drop[2:])) > late + 0.15
+    _, after = _pulses(d, 8, 1.0, 0.3)                 # groove again, glow still on
+    assert float(np.median(after)) > late + 0.1
+
+
+def test_a_groove_back_from_a_break_without_a_drop_stays_under_a_drop():
+    d = Dynamics(100.0)
+    _pulses(d, 80, 1.0, 0.3)
+    for _ in range(3000):
+        d.update(0.02, 0.12, 0.5, "break", 0.15)
+    _, back = _pulses(d, 4, 1.0, 0.3)
+    assert 0.8 < float(np.median(back[1:])) < 0.97
+
+
+def test_build_fills_do_not_count_as_kicks():
+    d = Dynamics(100.0)
+    _pulses(d, 20, 1.0, 0.3)
+    n0 = d.state.kick_count
+    vals = []
+    for i in range(1000):                              # 10 s of build: 16th fills
+        ph = i % 50
+        low = 1.0 if ph < 3 else (0.6 if ph % 12 < 3 else 0.05)
+        d.update(low, 0.3, 0.5, "build", 0.7)
+        vals.append((ph, d.state.kick))
+    assert abs((d.state.kick_count - n0) - 20) <= 1, d.state.kick_count - n0
+    before = [k for ph, k in vals[200:] if ph == 47]
+    assert max(before) < 0.15, max(before)
+
+
+def test_wav_tap_and_replay_match_the_live_analysis():
+    from auxvj.dynrec import WavTap, read_wav, replay
+    tmp = tempfile.mkdtemp()
+    audio = synth_track()[: int(40 * SR)]
+    stereo = np.stack((audio, audio), axis=1).astype(np.float32) * 0.8
+
+    class _Src:
+        taps = []
+        def add_tap(self, fn): self.taps.append(fn)
+        def remove_tap(self, fn): self.taps.remove(fn)
+
+    src = _Src()
+    wav = os.path.join(tmp, "set.wav")
+    tap = WavTap(wav, src)
+    assert tap.start()
+    for k in range(0, len(stereo), 1000):
+        src.taps[0](stereo[k:k + 1000], SR)
+    tap.stop()
+    back, rate = read_wav(wav)
+    assert rate == SR and back.shape == stereo.shape
+    assert np.abs(back - stereo).max() < 3 / 32768
+
+    live, _ = run_track(back[:, 0])
+    f = replay(wav, os.path.join(tmp, "set.csv"), progress=False)
+    assert abs(f.kick_count - live[-1].kick_count) <= 2, (f.kick_count, live[-1].kick_count)
+    with open(os.path.join(tmp, "set.csv"), encoding="utf-8") as fh:
+        rows = fh.read().splitlines()
+    assert rows[0].endswith("drop_glow") and len(rows) > 3000
 
 
 if __name__ == "__main__":

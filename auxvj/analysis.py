@@ -87,6 +87,7 @@ class Features:
     level: float = 0.0          # power vs. the loudest of the last ~3 min
     drive: float = 0.0          # section ceiling x kick: what pulse scenes run on
     kick_count: int = 0         # +1 per detected kick
+    drop_glow: float = 0.0      # 1 on a drop, easing to 0 over ~16 bars
     waveform: np.ndarray = field(default_factory=lambda: np.zeros(512, np.float32))
     stereo: np.ndarray = field(default_factory=lambda: np.zeros((512, 2), np.float32))
 
@@ -144,8 +145,11 @@ def _log_edges(n: int, lo: float, hi: float, sr: int, nfft: int) -> list[tuple[i
 class Analyzer:
     def __init__(self, source: AudioSource, sensitivity: float = 1.0,
                  bpm_range: tuple[float, float] = (FOLD_LO, FOLD_HI),
-                 kick_decay: float = KICK_DECAY_BEATS, dyn_log: str | None = None):
+                 kick_decay: float = KICK_DECAY_BEATS, dyn_log: str | None = None,
+                 clock=None):
         self.source = source
+        #: Time source; a replay passes one that follows the audio.
+        self._clock = clock
         self.sensitivity = sensitivity
         self.fold_lo, self.fold_hi = bpm_range
         self.features = Features()
@@ -247,7 +251,7 @@ class Analyzer:
 
     # -- per-hop analysis ------------------------------------------------
     def _process(self, block: np.ndarray) -> None:
-        now = time.monotonic()
+        now = self._clock() if self._clock is not None else time.monotonic()
         mono = block.mean(axis=1)
         rms = float(np.sqrt(np.mean(mono * mono)))
         peak = float(np.max(np.abs(mono))) if mono.size else 0.0
@@ -332,7 +336,7 @@ class Analyzer:
 
         low = math.hypot(macro_lin["sub"], macro_lin["bass"])
         dyn = self.dynamics.update(low, rms, self._period, self._struct.section,
-                                   self._struct.tension)
+                                   self._struct.tension, self._struct.drop_event)
 
         wf = mono[-512:] if mono.size >= 512 else np.zeros(512, np.float32)
         st = block[-512:] if len(block) >= 512 else np.zeros((512, 2), np.float32)
@@ -352,7 +356,7 @@ class Analyzer:
             drop_event=self._struct.drop_event, build_time=self._struct.build_time,
             since_drop=self._struct.since_drop,
             kick=dyn.kick, kick_hold=dyn.kick_hold, level=dyn.level, drive=dyn.drive,
-            kick_count=dyn.kick_count,
+            kick_count=dyn.kick_count, drop_glow=dyn.drop_glow,
             waveform=wf.copy(), stereo=st.copy(),
         )
         with self._lock:
