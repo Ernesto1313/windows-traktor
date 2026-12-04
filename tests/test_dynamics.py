@@ -386,6 +386,19 @@ def test_wav_tap_and_replay_match_the_live_analysis():
     assert rows[0].endswith("drop_glow") and len(rows) > 3000
 
 
+
+def test_a_quieter_tracks_drop_is_full_height_at_once():
+    d = Dynamics(100.0)
+    _pulses(d, 60, 1.0, 0.3)                           # a loud track
+    kp, dp = _pulses(d, 6, 0.4, 0.12, section="drop", drop_at=0)   # the next one drops
+    assert min(kp[1:]) > 0.9, kp
+    assert float(np.median(dp[1:])) > 0.95
+    d2 = Dynamics(100.0)
+    _pulses(d2, 60, 1.0, 0.3)
+    kp, _ = _pulses(d2, 6, 0.1, 0.05, section="drop", drop_at=0)   # a drop on a whisper
+    assert max(kp[1:]) < 0.5, "the floor keeps a weak moment from becoming the reference"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

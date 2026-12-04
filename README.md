@@ -457,7 +457,7 @@ Whatever the scene, the whole screen never flashes more than three times a
 second: a rise of the screen's mean luminance by 10 % or more within 1/3 s
 of the previous one is capped (the frame is dimmed just under it). A strong
 hit confined to part of the screen moves the mean little and passes. Turn it
-off with `--no-flash-guard` or `look.flash_guard = false` -- not advisable
+off with `--no-flash-guard` or `display.flash_guard = false` -- not advisable
 with an audience.
 
 ### Without a camera

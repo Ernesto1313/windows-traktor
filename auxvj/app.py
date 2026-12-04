@@ -1185,12 +1185,12 @@ class App:
                 "fullscreen": bool(self.fullscreen), "display": int(self.args.display),
                 "fps": int(self.args.fps), "brightness": round(float(self.brightness), 3),
                 "gamma": round(float(self.gamma), 3), "bold": bool(self.args.bold),
+                "flash_guard": self.flash_guard is not None,
             },
             "look": {
                 "palette": palette.PALETTE_NAMES[self.palette_i],
                 "ramp": RAMP_NAMES[self.ramp_i],
                 "hud": self.hud_mode,
-                "flash_guard": self.flash_guard is not None,
                 "fx": {
                     # Motion effects as the preset had them, not the zeros
                     # a quiet scene may be holding them at.

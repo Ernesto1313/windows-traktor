@@ -169,7 +169,8 @@ class Config:
         auto = self.get("scenes.auto")
         if auto is not None and not args.no_auto:
             args.no_auto = not bool(auto)
-        guard = self.get("look.flash_guard")
+        # display.flash_guard; look.flash_guard is what earlier builds wrote.
+        guard = self.get("display.flash_guard", self.get("look.flash_guard"))
         if guard is not None and not args.no_flash_guard:
             args.no_flash_guard = not bool(guard)
         fx_on = self.get("look.fx.enabled")

@@ -16,9 +16,10 @@ Per analysis hop (~94 per second) this produces:
              a new, quieter track is at full height again after ~64 kicks.
   kick_hold  a peak line over it: held ~1/4 beat, then falling slowly.
   level      overall power relative to how loud it was while a kick was
-             playing, over the last ~32 s of kicked music: break ~0.2,
-             build rising, drop and groove ~1.
-  drop_glow  1 on a drop, easing to 0 over ~16 bars.
+             playing, over the last ~32 s of kicked music, through a gentle
+             curve: break ~0.2, build rising, drop and groove ~1.
+  drop_glow  1 on a drop, easing to 0 over ~16 bars. A drop also restarts
+             the kick reference, so its own kicks are the new full height.
   drive      what the pulse scenes run on: a ceiling per section times the
              kick, so it peaks on each kick and sinks between them. Break
              low, build rising with tension, drop 1 and boosted by
@@ -70,6 +71,11 @@ KICK_REF_N = 64
 KICK_REF_PCT = 90.0
 #: Below this many remembered kicks the reference is simply the strongest.
 KICK_REF_MIN_N = 8
+#: A drop restarts the reference: its own kicks define full height, so the
+#: drop of a quieter track is still a 1. It may not fall below this share of
+#: the old reference (a drop flagged on a weak moment cannot inflate
+#: everything after it).
+DROP_REF_FLOOR = 0.25
 #: Peak line: held for this share of a beat, then falls this much per beat.
 HOLD_BEATS = 0.25
 HOLD_FALL_PER_BEAT = 0.5
@@ -80,7 +86,11 @@ LEVEL_TAU = 1.2
 LEVEL_RATE = 4.0
 LEVEL_KICKED_BEATS = 2.0
 LEVEL_REF_N = 128
-LEVEL_REF_PCT = 90.0
+LEVEL_REF_PCT = 50.0      # the median: a new track's groove is ~1 within seconds
+#: level = (power / reference) ** LEVEL_CURVE. A techno break often keeps its
+#: pads and bass: ~0.4-0.6 of the groove's power on real sets. The curve puts
+#: it near 0.2 (tuned on a recorded 7.5 min set with --dyn-replay).
+LEVEL_CURVE = 2.2
 #: drop_glow: falls from 1 to 0 over this many bars, smoothly (cosine).
 DROP_GLOW_BARS = 16.0
 #: ...and lifts drive by up to this share while it lasts.
@@ -163,6 +173,7 @@ class Dynamics:
         self._since_peak = math.inf
         self._kicks: deque[float] = deque(maxlen=KICK_REF_N)   # raw strengths
         self._kick_ref = 0.0
+        self._ref_floor = 0.0
         # peak line
         self._hold = 0.0
         self._hold_age = math.inf
@@ -186,9 +197,10 @@ class Dynamics:
             return
         vals = np.fromiter(self._kicks, np.float64, len(self._kicks))
         if len(vals) < KICK_REF_MIN_N:
-            self._kick_ref = float(vals.max())
+            ref = float(vals.max())
         else:
-            self._kick_ref = float(np.percentile(vals, KICK_REF_PCT))
+            ref = float(np.percentile(vals, KICK_REF_PCT))
+        self._kick_ref = max(ref, self._ref_floor)
 
     def _on_grid(self, weight: float) -> bool:
         """Is a candidate at the current phase on the kick's grid? Then
@@ -291,7 +303,8 @@ class Dynamics:
                     LEVEL_REF_PCT))
         self._pow_max = max(self._pow_max, self._pow)
         ref = max(self._pow_ref if self._pow_hist else self._pow_max, self._pow)
-        self.state.level = float(np.clip(self._pow / ref, 0.0, 1.0)) if ref > 1e-12 else 0.0
+        self.state.level = (float(np.clip(self._pow / ref, 0.0, 1.0)) ** LEVEL_CURVE
+                            if ref > 1e-12 else 0.0)
 
     # -- per hop ----------------------------------------------------------
     def _shape(self, section: str, drop_event: bool, period: float) -> float:
@@ -300,6 +313,8 @@ class Dynamics:
         if drop_event:
             self._glow_bars = 0.0
             self._groove_bars = 0.0
+            self._ref_floor = DROP_REF_FLOOR * self._kick_ref
+            self._kicks.clear()
         else:
             self._glow_bars += bars
         if section == "groove" and self._section in ("break", "build", "intro"):
