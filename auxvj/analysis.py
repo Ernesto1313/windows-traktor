@@ -13,6 +13,7 @@ Produces, every hop:
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .audio import SAMPLE_RATE, AudioSource
+from .dynamics import KICK_DECAY_BEATS, DynLog, Dynamics
 from .structure import Structure, StructureTracker
 
 WINDOW = 2048
@@ -78,6 +80,13 @@ class Features:
     drop_event: bool = False    # True on the single frame a drop lands
     build_time: float = 0.0     # seconds into the current buildup
     since_drop: float = 999.0
+    # --- long-memory dynamics (see dynamics.py); the bands above keep their
+    #     15 s normalisation for the original scenes ---
+    kick: float = 0.0           # kick envelope, relative to the drop's kicks
+    kick_hold: float = 0.0      # its peak line
+    level: float = 0.0          # power vs. the loudest of the last ~3 min
+    drive: float = 0.0          # section ceiling x kick: what pulse scenes run on
+    kick_count: int = 0         # +1 per detected kick
     waveform: np.ndarray = field(default_factory=lambda: np.zeros(512, np.float32))
     stereo: np.ndarray = field(default_factory=lambda: np.zeros((512, 2), np.float32))
 
@@ -134,7 +143,8 @@ def _log_edges(n: int, lo: float, hi: float, sr: int, nfft: int) -> list[tuple[i
 
 class Analyzer:
     def __init__(self, source: AudioSource, sensitivity: float = 1.0,
-                 bpm_range: tuple[float, float] = (FOLD_LO, FOLD_HI)):
+                 bpm_range: tuple[float, float] = (FOLD_LO, FOLD_HI),
+                 kick_decay: float = KICK_DECAY_BEATS, dyn_log: str | None = None):
         self.source = source
         self.sensitivity = sensitivity
         self.fold_lo, self.fold_hi = bpm_range
@@ -190,6 +200,8 @@ class Analyzer:
         self._struct = Structure()
         self._since_struct = 0
         self._struct_every = max(1, int(round(HOP_RATE / STRUCTURE_RATE)))
+        self.dynamics = Dynamics(HOP_RATE, kick_decay=kick_decay)
+        self._dyn_log = DynLog(dyn_log) if dyn_log else None
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> None:
@@ -201,6 +213,9 @@ class Analyzer:
         self._running = False
         if self._thread:
             self._thread.join(timeout=1.0)
+        if self._dyn_log is not None:
+            self._dyn_log.close()
+            self._dyn_log = None
 
     def get(self) -> Features:
         with self._lock:
@@ -315,6 +330,10 @@ class Analyzer:
 
         beat_phase, bar_phase, phrase_phase, pulse = self._phase(now)
 
+        low = math.hypot(macro_lin["sub"], macro_lin["bass"])
+        dyn = self.dynamics.update(low, rms, self._period, self._struct.section,
+                                   self._struct.tension)
+
         wf = mono[-512:] if mono.size >= 512 else np.zeros(512, np.float32)
         st = block[-512:] if len(block) >= 512 else np.zeros((512, 2), np.float32)
 
@@ -332,10 +351,14 @@ class Analyzer:
             section=self._struct.section, tension=self._struct.tension,
             drop_event=self._struct.drop_event, build_time=self._struct.build_time,
             since_drop=self._struct.since_drop,
+            kick=dyn.kick, kick_hold=dyn.kick_hold, level=dyn.level, drive=dyn.drive,
+            kick_count=dyn.kick_count,
             waveform=wf.copy(), stereo=st.copy(),
         )
         with self._lock:
             self.features = f
+        if self._dyn_log is not None:
+            self._dyn_log.write(self.dynamics.t, f)
 
     # -- onsets ----------------------------------------------------------
     def _detect_onset(self, flux: float, now: float) -> tuple[bool, float]:

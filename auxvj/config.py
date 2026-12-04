@@ -51,6 +51,7 @@ ARG_MAP = {
     "audio.device": "device",
     "audio.sensitivity": "sensitivity",
     "audio.bpm_range": "bpm_range",
+    "audio.kick_decay": "kick_decay",
     "camera.index": "camera",
     "scenes.start": "scene",
     "scenes.switch_phrases": "switch_phrases",
@@ -168,6 +169,9 @@ class Config:
         auto = self.get("scenes.auto")
         if auto is not None and not args.no_auto:
             args.no_auto = not bool(auto)
+        guard = self.get("look.flash_guard")
+        if guard is not None and not args.no_flash_guard:
+            args.no_flash_guard = not bool(guard)
         fx_on = self.get("look.fx.enabled")
         if fx_on is not None and not args.no_fx:
             args.no_fx = not bool(fx_on)

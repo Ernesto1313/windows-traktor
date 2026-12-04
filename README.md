@@ -355,7 +355,7 @@ It reads camcorder formats the scene itself does not list (`.MOD`, `.TOD`,
 
 Through a dim, soft projector the default video look (wobbling rows on the
 bass, contrast pumping with the kick, trails and feedback on top) can turn to
-mush. `video_clear` picks one of nine looks, to compare on the projector:
+mush. `video_clear` picks one of ten looks, to compare on the projector:
 
 | | mode | colour | with the music | contrast |
 |---|---|---|---|---|
@@ -368,6 +368,7 @@ mush. `video_clear` picks one of nine looks, to compare on the projector:
 | 6 | neon contornos | dim picture in one tone, outlines in the complementary colour | outlines light up on the kick | strong |
 | 7 | energia | follows the section: break cold blue, build warming, drop magenta/orange | smooth changes | medium |
 | 8 | thermal | the earlier banded look (`video_palette`), with colour rings on the beat | rings | medium |
+| 9 | mono estable | mode 0's picture (brightness onto one single-hue palette: phosphor, amber, ice, blood, void, ...) | the next palette on each drop, fading ~1 s | stretch only |
 
 Every mode but 0 is **still**:
 
@@ -391,7 +392,7 @@ table, `CLEAR_MODES`, at the top of `auxvj/scenes/video_ascii.py`.
 
 ```toml
 [content]
-video_clear = 4              # 0..8; true still loads, as 8
+video_clear = 9              # 0..9; true still loads, as 8
 video_palette = "thermal"    # mode 8's palette
 video_kick_burst = 1.0       # mode 8: strength of the ring on each kick; 0 = off
 video_drop_burst = 1.0       # ...and of the bigger one on a drop
@@ -407,6 +408,43 @@ log says which mode a session starts in, e.g.
 
 The picture (CLAHE, the grid, outlines, the clip's colours) is worked out once
 per decoded frame; per rendered frame only the colours are recomputed.
+
+### Dynamics: kick, level, drive
+
+The analyser's bands are normalised against a ceiling that decays in ~15 s,
+which keeps the original scenes lively at any gain but makes a long break
+look as strong as the drop. `auxvj/dynamics.py` adds values with a long
+memory, for the pulse scenes:
+
+* `kick`: the kick's envelope (sub + bass), instant attack, down to ~10 %
+  after `audio.kick_decay` beats (default 0.8; `--kick-decay`). Its height is
+  relative to the strong kicks of the last ~3 min, not the last second.
+* `kick_hold`: a peak line over it, held ~1/4 beat, then falling slowly.
+* `level`: power relative to the loudest of the last ~3 min. Break ~0.2,
+  drop ~1.
+* `drive`: a ceiling per section (break low, build rising with tension, drop
+  and full-power groove at 1) times `kick`.
+
+To check them against your own tracks:
+
+```
+run-aux.bat --probe 400 --device "Kontrol S3" --dyn-log set.csv
+.venv\Scripts\python tools\plot_dynamics.py set.csv                       # -> set.png
+.venv\Scripts\python tools\plot_dynamics.py set.csv --start 95 --end 105  # zoom on some kicks
+```
+
+`--dyn-log` also works with the visuals running. The PNG shows, per lane:
+section and tension; `level` (and, in grey, the 15 s-normalised bass); `kick`
+with `kick_hold` and a tick per beat; `drive`; `beat_pulse`.
+
+### Flash safety
+
+Whatever the scene, the whole screen never flashes more than three times a
+second: a rise of the screen's mean luminance by 10 % or more within 1/3 s
+of the previous one is capped (the frame is dimmed just under it). A strong
+hit confined to part of the screen moves the mean little and passes. Turn it
+off with `--no-flash-guard` or `look.flash_guard = false` -- not advisable
+with an audience.
 
 ### Without a camera
 

@@ -113,6 +113,8 @@ def test_l_steps_through_the_modes_with_a_big_notice():
     assert app.ctx.video_clear == 2 and app.big_msg.startswith("VIDEO 2")
     app.ctx.video_clear = 8
     app.cycle_video_mode(1)
+    assert app.ctx.video_clear == 9 and app.big_msg == "VIDEO 9 · mono estable"
+    app.cycle_video_mode(1)
     assert app.ctx.video_clear == 0, "wraps round"
     app.ctx.video_clear = True                           # an old preset's value
     app.cycle_video_mode(-1)

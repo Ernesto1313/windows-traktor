@@ -304,15 +304,15 @@ def _beats(n=20, drop_at=None, section="groove", tension=0.5):
 
 
 def test_mode_numbers():
-    assert N_CLEAR == 9 and set(CLEAR_MODES) == set(range(9))
+    assert N_CLEAR == 10 and set(CLEAR_MODES) == set(range(10))
     assert (clear_mode_of(True), clear_mode_of(False), clear_mode_of(4),
-            clear_mode_of(12), clear_mode_of("x")) == (8, 0, 4, 8, 0)
+            clear_mode_of(12), clear_mode_of("x")) == (8, 0, 4, 9, 0)
     for m in range(1, 8):
         assert CLEAR_MODES[m]["clahe"] in (1.5, 2.5, 4.0), m
 
 
 def test_every_still_mode_draws_glyphs_from_brightness_alone():
-    for mode in range(1, 9):
+    for mode in range(1, 10):
         for fresh in (False, True):
             _, fields, _ = _run(mode, _beats(drop_at=9), fresh)
             for g in fields[1:]:
@@ -320,7 +320,7 @@ def test_every_still_mode_draws_glyphs_from_brightness_alone():
 
 
 def test_still_modes_play_at_1x():
-    for mode in range(1, 9):
+    for mode in range(1, 10):
         s, _, _ = _run(mode, _beats(4))
         assert s.player.speed == 1.0, mode
     s, _, _ = _run(0, _beats(4))
@@ -442,6 +442,53 @@ def test_mode8_is_the_earlier_thermal_look():
     assert s.own_lut() is not None and s.quiet_fx
     for m in range(1, 8):
         assert _scene(m).own_lut() is None
+
+
+
+# -- mode 9: mono estable -----------------------------------------------------
+
+def test_mode9_is_mode0s_picture_held_still():
+    from auxvj.camera import frame_to_grid
+    _, fields, _ = _run(9, _beats(20, drop_at=9))
+    for g in fields[1:]:
+        assert np.array_equal(g, fields[0]), "no wobble, no pump, not even on a drop"
+    g = frame_to_grid(_picture(), ROWS, COLS, 0.5, mirror=False)
+    lo, hi = np.percentile(g, 2), np.percentile(g, 98)
+    want = np.clip((g - lo) / (hi - lo), 0, 1)
+    assert np.abs(fields[0] - want).max() < 1e-5, "brightness straight onto the ramp"
+    s = _scene(9)
+    assert s.quiet_fx
+
+
+def test_mode9_steps_to_the_next_mono_palette_on_each_drop():
+    names = CLEAR_MODES[9]["palettes"]
+    assert {"phosphor", "amber", "ice", "blood", "void"} <= set(names)
+    for start, first in (("amber", "amber"), ("thermal", names[0])):
+        s, c = _scene(9), _Canvas()
+        s.ctx.palette_name = start
+        f = Features(bpm=128.0, beat_count=1)
+        s.update(1 / 30, f, c)
+        assert s.mono_palette == first
+        assert np.array_equal(s.own_lut(), palette.get(first))
+        s.update(1 / 30, Features(bpm=128.0, beat_count=2, drop_event=True), c)
+        nxt = names[(names.index(first) + 1) % len(names)]
+        assert s.mono_palette == nxt
+        mid = s.own_lut()
+        assert not np.array_equal(mid, palette.get(nxt)), "fades, does not cut"
+        for _ in range(40):
+            s.update(1 / 30, Features(bpm=128.0, beat_count=3), c)
+        assert np.array_equal(s.own_lut(), palette.get(nxt))
+        assert s.mono_palette == nxt, "beats alone never change it"
+
+
+def test_mode9_leaves_the_resolved_colours_alone():
+    s, c = _scene(4), _Canvas()
+    s.update(1 / 30, _features(0, beat=True), c)        # leaves mode 4's picture cached
+    s.ctx.video_clear = 9
+    s.update(1 / 30, _features(4, beat=True), c)
+    assert np.array_equal(s.tint(_fg()), _fg())
+    dim = s.own_lut(brightness=0.5).astype(int)
+    assert np.abs(dim - palette.get(s.mono_palette).astype(int) // 2).max() <= 1
 
 
 if __name__ == "__main__":

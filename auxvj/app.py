@@ -26,6 +26,8 @@ from .glyphs import RAMPS, GlyphAtlas, find_font
 from .menu import Menu
 from .postfx import FXConfig, PostFX, QuietFX
 from .recorder import Recorder
+from .dynamics import KICK_DECAY_BEATS
+from .safety import FlashGuard
 from . import fastops, winsys
 from .scenes import SCENE_CLASSES, SCENES_BY_NAME, Context, TextScene, slug
 from .scenes.video_ascii import N_CLEAR, clear_mode_of, mode_label
@@ -83,6 +85,8 @@ class App:
         self.auto = not args.no_auto
         self.fullscreen = args.fullscreen
         self.paused = False
+        #: Caps full-screen flashing at 3 Hz (safety.py), on every scene.
+        self.flash_guard = None if args.no_flash_guard else FlashGuard()
 
         self.palette_i = max(0, palette.PALETTE_NAMES.index(args.palette)
                              if args.palette in palette.PALETTE_NAMES else 0)
@@ -278,8 +282,11 @@ class App:
                   file=sys.stderr)
         self.source.start()
         self.analyzer = Analyzer(self.source, sensitivity=self.args.sensitivity,
-                                 bpm_range=self.args.bpm_range)
+                                 bpm_range=self.args.bpm_range,
+                                 kick_decay=self.args.kick_decay, dyn_log=self.args.dyn_log)
         self.analyzer.start()
+        if self.args.dyn_log:
+            print(f"[aux] logging dynamics to {self.args.dyn_log}")
 
     def init_camera(self) -> None:
         self.camera = None
@@ -1181,6 +1188,7 @@ class App:
                 "palette": palette.PALETTE_NAMES[self.palette_i],
                 "ramp": RAMP_NAMES[self.ramp_i],
                 "hud": self.hud_mode,
+                "flash_guard": self.flash_guard is not None,
                 "fx": {
                     # Motion effects as the preset had them, not the zeros
                     # a quiet scene may be holding them at.
@@ -1201,6 +1209,7 @@ class App:
                 "device": str(self.args.device or ""),
                 "sensitivity": round(float(self.analyzer.sensitivity), 3),
                 "bpm_range": f"{self.analyzer.fold_lo:g}-{self.analyzer.fold_hi:g}",
+                "kick_decay": round(float(self.analyzer.dynamics.kick_decay), 3),
             },
             "camera": {
                 "enabled": bool(self.camera is not None), "index": int(self.args.camera),
@@ -1343,6 +1352,8 @@ class App:
                 frame = self.fx.apply(frame, beat_pulse=0.0, energy=0.5)
             else:
                 frame = self.fx.apply(frame, beat_pulse=f.beat_pulse, energy=f.energy)
+            if self.flash_guard is not None:
+                frame = self.flash_guard.apply(frame, now)
             # HUD and menu go on after the post-FX, so they never ghost, glow
             # or jump with the kick.
             frame = self._draw_ui_layer(frame, f)
@@ -1406,6 +1417,13 @@ def build_parser() -> argparse.ArgumentParser:
     a("--bpm-range", default=None, metavar="LO-HI",
       help=f"one-octave range the tempo is reported in (default "
            f"{FOLD_LO:g}-{FOLD_HI:g}; e.g. 95-190 for drum & bass)")
+    a("--kick-decay", type=float, default=KICK_DECAY_BEATS, metavar="BEATS",
+      help=f"how long the kick envelope takes to fall to 10%%, in beats "
+           f"(default {KICK_DECAY_BEATS:g})")
+    a("--dyn-log", default=None, metavar="FILE.csv",
+      help="write kick, kick_hold, level, drive, section, tension, beat_pulse and "
+           "bass to a CSV, one row per analysis hop; plot it with "
+           "tools/plot_dynamics.py")
 
     a("--camera", type=int, default=0, help="camera index (default 0)")
     a("--no-camera", action="store_true", help="never open a camera")
@@ -1444,6 +1462,10 @@ def build_parser() -> argparse.ArgumentParser:
     a("--rec-scale", default=None, metavar="WxH",
       help="scale recordings, e.g. 1280x720, to keep the encoder light")
     a("--no-fx", action="store_true", help="disable post-processing")
+    a("--no-flash-guard", action="store_true",
+      help="turn off the guard that keeps the whole screen from flashing more "
+           "than 3 times a second (on by default: fast full-screen flashing is a "
+           "photosensitivity risk)")
     a("--hud", default="min", choices=["off", "min", "full"],
       help="off = nothing drawn over the visuals; min = brief messages when you "
            "press a key; full = the diagnostic overlay (default: min)")
@@ -1550,7 +1572,8 @@ def run_probe(args) -> int:
     print("play something through your speakers now (ctrl-c to stop)\n")
 
     source.start()
-    analyzer = Analyzer(source, sensitivity=args.sensitivity, bpm_range=args.bpm_range)
+    analyzer = Analyzer(source, sensitivity=args.sensitivity, bpm_range=args.bpm_range,
+                        kick_decay=args.kick_decay, dyn_log=args.dyn_log)
     analyzer.start()
 
     def bar(v: float, n: int = 14) -> str:

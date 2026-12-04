@@ -7,8 +7,12 @@ random clip instead.
 
 content.video_clear picks a still look for projectors, where the default one
 (rows wobbling on the bass, contrast pumping on the kick) turns to mush. It is
-a number, 0..8; `l` / `L` step through them live, and the table below holds
+a number, 0..9; `l` / `L` step through them live, and the table below holds
 every parameter, to tune them in one place.
+
+Mode 9 is the original picture -- brightness straight onto one palette's ramp,
+the way mode 0 draws it -- held still: no wobble, no pump, 1x. Its palettes
+are single-hue ramps only, and each drop moves on to the next one.
 
 Every mode but 0 is still: no row wobble, no gamma pump, no motion post-FX,
 nothing outside the scene pulsing (the app sees to that), and the clip plays
@@ -77,13 +81,17 @@ CLEAR_MODES: dict[int, dict] = {
             },                          # build: break -> drop as tension rises
             tau=1.5),
     8: dict(name="thermal", clahe=MEDIUM),          # the earlier banded look
+    9: dict(name="mono estable", stretch=(2, 98),  # mode 0's picture, held still
+            palettes=("phosphor", "amber", "ice", "blood", "void", "ultraviolet",
+                      "rust", "concrete"),          # single-hue ramps only
+            fade=0.8),                  # palette change, on each drop (s)
 }
 N_CLEAR = len(CLEAR_MODES)
 
 
 def clear_mode_of(value) -> int:
     """content.video_clear as a mode number: true is 8 (the look it used to
-    mean), false 0, anything else clamped to 0..8."""
+    mean), false 0, anything else clamped to 0..9."""
     if value is True:
         return 8
     if value is False or value is None:
@@ -241,6 +249,9 @@ class VideoAscii(Scene):
         self._pal_phrase = -1
         self._pal_clock = 0.0
         self._tone7: np.ndarray | None = None   # mode 7: (dark, light) now
+        self._mono: list[str] = []        # mode 9: [from, to] palette names
+        self._mono_t = math.inf
+        self._mono_src = None
 
     def cycle_mode(self, delta: int = 1) -> None:
         self.mode_i = (self.mode_i + delta) % len(MODES)
@@ -264,11 +275,15 @@ class VideoAscii(Scene):
         return self.clear
 
     def own_lut(self, hue: float = 0.0, brightness: float = 1.0) -> np.ndarray | None:
-        """Mode 8 colours with its own palette. None: the app's palette, which
-        modes 1-7 then repaint in tint()."""
-        if self.clear_mode != 8:
+        """Modes 8 and 9 colour with their own palette. None: the app's
+        palette, which modes 1-7 then repaint in tint()."""
+        mode = self.clear_mode
+        if mode == 9:
+            lut = self._mono_lut()
+        elif mode == 8:
+            lut = palette.get(getattr(self.ctx, "video_palette", "thermal"))
+        else:
             return None
-        lut = palette.get(getattr(self.ctx, "video_palette", "thermal"))
         if hue:
             lut = palette.hue_shift(lut, hue)
         if brightness != 1.0:
@@ -308,6 +323,9 @@ class VideoAscii(Scene):
 
         if mode == 8:
             self._draw_thermal(p, canvas)
+            return
+        if mode == 9:
+            self._draw_mono(p, canvas)
             return
         if mode:
             self._draw_still(p, canvas, mode)
@@ -364,6 +382,40 @@ class VideoAscii(Scene):
             self._advance_palette(dt, f)
         if mode == 7:
             self._advance_tone(dt, f)
+        if mode == 9:
+            self._advance_mono(dt, f)
+
+    def _mono_names(self) -> list[str]:
+        return [n for n in CLEAR_MODES[9]["palettes"] if n in palette.PALETTE_NAMES]
+
+    def _advance_mono(self, dt: float, f: Features) -> None:
+        """Mode 9: start on the app's palette if it is a single-hue one (else
+        the first), and step to the next on every drop, with a short fade."""
+        names = self._mono_names()
+        if not self._mono:
+            start = getattr(self.ctx, "palette_name", None)
+            self._mono = [start if start in names else names[0]] * 2
+        self._mono_t += dt
+        if f.drop_event:
+            cur = self._mono[1]
+            nxt = names[(names.index(cur) + 1) % len(names)] if cur in names else names[0]
+            self._mono = [cur, nxt]
+            self._mono_t = 0.0
+
+    def _mono_lut(self) -> np.ndarray:
+        names = self._mono or [self._mono_names()[0]] * 2
+        lut = palette.get(names[1])
+        k = self._mono_t / CLEAR_MODES[9]["fade"] if math.isfinite(self._mono_t) else 1.0
+        if k < 1.0:
+            k = k * k * (3.0 - 2.0 * k)
+            old = palette.get(names[0]).astype(np.float32)
+            lut = (old + (lut.astype(np.float32) - old) * k).astype(np.uint8)
+        return lut
+
+    @property
+    def mono_palette(self) -> str:
+        """Mode 9's palette now (for the notice and tests)."""
+        return self._mono[1] if self._mono else self._mono_names()[0]
 
     def _env(self, age: float, tau: float) -> float:
         return math.exp(-age / tau) if math.isfinite(age) else 0.0
@@ -460,7 +512,7 @@ class VideoAscii(Scene):
         mode = self.clear_mode
         if mode == 8:
             return self._bursts_over(fg)
-        if mode == 0 or self._base is None or self._base["light"].shape != fg.shape[:2]:
+        if mode in (0, 9) or self._base is None or self._base["light"].shape != fg.shape[:2]:
             return fg
         rgb = self.colours(mode, brightness)
         return (np.clip(rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
@@ -580,6 +632,35 @@ class VideoAscii(Scene):
         inten, tone = clear_field(g, edges, 3 if self.mode == "thresh" else CLEAR_LEVELS)
         self._field, self._field_key = (inten, tone), key
         canvas.draw_field(inten, tone, blend="set")
+
+    # -- mode 9: the original picture, held still --------------------------------
+    def _draw_mono(self, p: VideoPlayer, canvas: Canvas) -> None:
+        """Mode 0's picture -- brightness, stretched, straight onto the ramp
+        -- with everything that moved it on the music taken out."""
+        raw = p.raw()
+        if raw is None:
+            return
+        key = (9, id(raw), self.rows, self.cols, self.mode)
+        if raw is self._mono_src and self._field is not None and self._field_key == key:
+            canvas.draw_field(*self._field, blend="set")
+            return
+        self._mono_src = raw
+        aspect = self.ctx.cell_aspect
+        # From this very frame (p.grid() would fetch the newest one again).
+        g = (frame_to_edges(raw, self.rows, self.cols, aspect, False) if self.mode == "edges"
+             else frame_to_grid(raw, self.rows, self.cols, aspect, mirror=False))
+        if g is None:
+            return
+        lo_p, hi_p = CLEAR_MODES[9]["stretch"]
+        lo, hi = np.percentile(g, lo_p), np.percentile(g, hi_p)
+        if hi - lo > 0.03:
+            g = np.clip((g - lo) / (hi - lo), 0.0, 1.0)
+        g = np.clip(g, 0.0, 1.0).astype(np.float32)
+        if self.mode == "thresh":                   # a fixed cut, not the bass
+            g = np.round(np.clip((g - 0.5) * 4.0 + 0.5, 0, 1) * 3.0) / 3.0
+            g = g.astype(np.float32)
+        self._field, self._field_key = (g, g), key
+        canvas.draw_field(g, g, blend="set")
 
     def _fragment_seconds(self, f: Features, phrases: int) -> float:
         """Clip time a fragment of `phrases` phrases will use at the current
