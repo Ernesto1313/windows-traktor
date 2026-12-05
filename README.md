@@ -806,6 +806,37 @@ called `auxvj.exe` because, again, Windows will not create anything named
 > command, the window, the config directory and everything else you actually
 > type stay `aux`. Only the folder on disk carries the suffix.
 
+## reel: the clips as they are
+
+`reel` is a separate program in the same repository (`auxvj/reel/`) for when
+the projector should just play your clips: in colour, as normal video, full
+screen, no audio and nothing following the music.
+
+    reel.bat --display 1                  # or: python -m auxvj.reel --display 1
+    reel.bat --display 1 --clip 8 --transition 1.2 D:\clips
+
+- Every clip is cut into segments of `--clip` seconds (6 by default; the last
+  one of a clip may be shorter). All segments of all clips go into one
+  shuffled bag and are drawn without repeats until every one has been shown,
+  then a new round starts -- never two segments of the same clip in a row
+  when there is another to take.
+- The bag is kept in `%APPDATA%uxvjeel-state.json`: close it and open it
+  again and the round carries on. Add or delete clips and the bag adjusts
+  without forgetting what was already shown.
+- Between segments, one of 17 animated transitions (`--transition` seconds,
+  0.8 by default), never the same twice running: crossfade, through black,
+  wipes (left, right, up, down, diagonal), push, slide, zoom in, zoom out,
+  iris, blinds, checkerboard, dissolve, glitch strips and spin.
+- Same window handling as aux: `--display N`, a borderless full-screen window
+  that stays put when you click into Traktor, no cursor, below-normal
+  priority. The picture keeps its aspect, with black bars if needed.
+- Keys (window focused): `n` next clip, `space` pause, `f` full screen /
+  window, `q` / `Esc` quit. The console prints one line per clip: the clip,
+  the segment and the round's progress (`312/817`).
+
+`build_exe.bat` builds `reel.exe` next to `auxvj.exe`, sharing its files.
+Measured on an i7-11800H at 1920x1080: about 0.8 of one core.
+
 ## Performance
 
 At a 160x51 grid (1440x816 internal, scaled up to the TV) a frame costs about

@@ -26,4 +26,23 @@ exe = EXE(
     console=True,       # the console is where device and error messages go
     upx=False,          # UPX-packed binaries are a classic antivirus trigger
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="auxvj", upx=False)
+
+# reel.exe: the clip reel (auxvj/reel), a separate program sharing aux's
+# packages. Built into the same folder, so both exes share one _internal.
+r = Analysis(
+    ["tools/reel_entry.py"],
+    pathex=["."],
+    excludes=["tkinter", "matplotlib", "scipy", "IPython", "pytest"],
+)
+rpyz = PYZ(r.pure)
+rexe = EXE(
+    rpyz,
+    r.scripts,
+    [],
+    exclude_binaries=True,
+    name="reel",
+    console=True,       # one line per clip, with the round's progress
+    upx=False,
+)
+coll = COLLECT(exe, a.binaries, a.datas, rexe, r.binaries, r.datas,
+               name="auxvj", upx=False)
