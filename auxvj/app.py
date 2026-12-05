@@ -26,6 +26,7 @@ from .glyphs import RAMPS, GlyphAtlas, find_font
 from .menu import Menu
 from .postfx import FXConfig, PostFX, QuietFX
 from .recorder import Recorder
+from .rotation import BassShake, KindPalettes, Pattern, scene_kind
 from .dynamics import KICK_DECAY_BEATS
 from .dynrec import WavTap, run_replay
 from .safety import FlashGuard
@@ -145,6 +146,15 @@ class App:
         #: The large centred notice (VIDEO 4 · color real) and its font.
         self.big_msg = ""
         self.big_until = 0.0
+        # Preset-driven rotation (rotation.py): all off until a preset asks.
+        self.pattern = Pattern([])
+        self.kind_pal = KindPalettes({}, palette.PALETTE_NAMES)
+        self.shake = BassShake(0.0)
+        #: How much of the shake is on screen, 0..1: eases in and out around
+        #: the still video instead of jumping when a fade ends.
+        self._shake_w = 0.0
+        #: The last plain scene shown, so a "scene" slot never repeats it.
+        self._last_plain: str | None = None
         self._big_font = None
         self._big_cache: tuple | None = None
 
@@ -346,6 +356,16 @@ class App:
         self.fx = PostFX(fxc)
         self.quiet = QuietFX(self.fx)
         self.menu = Menu(self)
+        self._load_rotation(cfg)
+
+    def _load_rotation(self, cfg: Config | None) -> None:
+        """scenes.pattern, [palettes] and dynamics.shake from the preset."""
+        self.pattern = Pattern(cfg.scene_pattern if cfg else [])
+        self.kind_pal = KindPalettes(cfg.kind_palettes if cfg else {}, palette.PALETTE_NAMES)
+        self.shake = BassShake(cfg.shake if cfg else 0.0, self.ctx.rng)
+        self.ctx.mono_palettes = list(self.kind_pal.lists.get("video", []))
+        self._last_plain = None
+        self._scene_shown(None, self.scene)
 
     # -- helpers ---------------------------------------------------------
     @property
@@ -583,8 +603,10 @@ class App:
         i %= len(self.scenes)
         if self.mixer_on:
             # With the mixer up, "the scene" means whichever deck is audible.
+            old = self.scene
             self.deck[self.active_deck] = i
             self._last_switch = time.monotonic()
+            self._scene_shown(old, self.scene)
             if announce:
                 self.notify(f"deck {'AB'[self.active_deck]}: {self.scenes[i].name}")
             return
@@ -599,10 +621,81 @@ class App:
         else:
             self.prev_scene = None
             self.trans_prog = None
+        old = self.scene
         self.scene_i = i
         self._last_switch = time.monotonic()
+        self._scene_shown(old, self.scene)
         if announce:
             self.notify(f"scene: {self.scene.name}")
+
+    def _scene_shown(self, old, new) -> None:
+        """A scene just came on, by hand or not: the pattern follows it, and
+        with [palettes] it takes the next palette of its kind."""
+        if self.pattern:
+            self.pattern.sync(new)
+        kind = scene_kind(new)
+        if kind == "scene":
+            self._last_plain = new.name
+        if not self.kind_pal:
+            return
+        name = self.kind_pal.next(kind, avoid=self._palette_on_screen(old))
+        if name is None:
+            return
+        self.palette_i = palette.PALETTE_NAMES.index(name)
+        if kind == "video" and hasattr(new, "set_mono"):
+            new.set_mono(name)
+        # Blend over the transition (one bar) rather than snapping.
+        an = getattr(self, "analyzer", None)
+        bpm = an.get().bpm if an is not None else 0.0
+        self._next_look_dur = (4 * 60.0 / bpm) if bpm > 0 else 1.5
+
+    def _palette_on_screen(self, scene) -> str:
+        """The palette a scene is showing: the still video's own in mode 9."""
+        if (scene is not None and scene_kind(scene) == "video"
+                and getattr(scene, "clear_mode", 0) == 9):
+            mono = getattr(scene, "mono_palette", None)
+            if mono:
+                return mono
+        return palette.PALETTE_NAMES[self.palette_i]
+
+    def _move_on(self, f: Features, style: str | None = None) -> None:
+        """An automatic switch: the next pattern slot, or the section's pool."""
+        if self.pattern and self._pattern_pick(f, style):
+            return
+        self._pick_next(self._section_pool(f.section), style=style)
+
+    def _slot_candidates(self, slot: str, f: Features) -> list[int]:
+        found = [i for i, sc in enumerate(self.scenes)
+                 if self._usable(sc) and Pattern.matches(slot, sc)]
+        if slot != "scene":
+            return found
+        # Any plain scene, never the one before (nor the one on screen).
+        fresh = [i for i in found
+                 if i != self.scene_i and self.scenes[i].name != self._last_plain]
+        found = fresh or [i for i in found if i != self.scene_i] or found
+        pool = set(self._section_pool(f.section))
+        return [i for i in found if i in pool] or found
+
+    def _pattern_pick(self, f: Features, style: str | None = None) -> bool:
+        """Show the next slot that has a scene to show (a camera slot with no
+        camera is skipped). False if none has."""
+        for pos, slot in self.pattern.upcoming():
+            cands = self._slot_candidates(slot, f)
+            if not cands:
+                continue
+            self.pattern.pos = pos
+            i = int(self.ctx.rng.choice(cands))
+            if self.mixer_on:
+                old = self.scene
+                target = 1 - self.active_deck
+                self.deck[target] = i
+                self.start_crossfade(target, style)
+                self._last_switch = time.monotonic()
+                self._scene_shown(old, self.scenes[i])
+            else:
+                self.set_scene(i, style=style, announce=False)
+            return True
+        return False
 
     def next_scene(self, delta: int = 1) -> None:
         self.set_scene(self.scene_i + delta)
@@ -617,10 +710,10 @@ class App:
             if phrase != self._last_phrase and phrase % self.args.switch_phrases == 0:
                 self._last_phrase = phrase
                 if now - self._last_switch > 8.0:
-                    self._pick_next(self._section_pool(f.section))
+                    self._move_on(f)
             self._last_phrase = phrase
         elif now - self._last_switch > self.args.switch_seconds:
-            self._pick_next(self._section_pool(f.section))
+            self._move_on(f)
 
     def _usable(self, scene) -> bool:
         if scene.wants_camera and (self.camera is None or not self.camera.available):
@@ -640,9 +733,11 @@ class App:
                 options = [i for i in range(len(self.scenes))
                            if self._usable(self.scenes[i]) and i != self.deck[self.active_deck]]
             if options:
+                old = self.scene
                 self.deck[target] = int(self.ctx.rng.choice(options))
                 self.start_crossfade(target, style)
                 self._last_switch = time.monotonic()
+                self._scene_shown(old, self.scenes[self.deck[target]])
             return
         if pool:
             choices = [i for i in pool if i != self.scene_i and self._usable(self.scenes[i])]
@@ -673,7 +768,8 @@ class App:
             # The music moved on, so the look follows over one bar.
             self._next_look_dur = (4 * 60.0 / f.bpm) if f.bpm > 0 else 1.5
             pal = look.get("palette")
-            if pal in palette.PALETTE_NAMES:
+            if pal in palette.PALETTE_NAMES and not self.kind_pal:
+                # With [palettes], the kind of scene picks the palette.
                 self.palette_i = palette.PALETTE_NAMES.index(pal)
             change = {k: look[k] for k in ("ramp", "brightness") if look.get(k) is not None}
             if self.still():
@@ -683,7 +779,8 @@ class App:
             else:
                 self._set_section_look(change)
         # A drop is the one moment worth cutting on, regardless of the phrase clock.
-        if f.drop_event and self.auto and not self.video_pinned:
+        # With a pattern, the phrase clock alone moves it on.
+        if f.drop_event and self.auto and not self.video_pinned and not self.pattern:
             self._pick_next(self._section_pool(f.section),
                             style=self._style_for(f.section, drop=True))
             self._last_switch = time.monotonic()
@@ -736,6 +833,8 @@ class App:
         canvas.clear()
         canvas.active_lut = self.lut
         self.ctx.palette_name = palette.PALETTE_NAMES[self.palette_i]
+        if self.shake and scene_kind(scene) != "video":
+            dt *= self.shake.speed()         # no bass under it: slower
         scene.update(dt, f, canvas)
         lut = self.lut
         own = getattr(scene, "own_lut", None)
@@ -1176,6 +1275,8 @@ class App:
             if val not in (None, ""):
                 setattr(self.args, dest, val)
 
+        self._load_rotation(cfg)
+
         cols = cfg.get("display.cols")
         if cols is not None and int(cols) != self.args.cols:
             self.args.cols = int(cols)
@@ -1258,6 +1359,12 @@ class App:
                                          if not isinstance(sc, TextScene)]
         if self.section_cfg:
             data["sections"] = self.section_cfg
+        if self.pattern:
+            data["scenes"]["pattern"] = list(self.pattern.slots)
+        if self.kind_pal:
+            data["palettes"] = {k: list(v) for k, v in self.kind_pal.lists.items()}
+        if self.shake:
+            data["dynamics"] = {"shake": round(float(self.shake.amount), 3)}
         return data
 
     def save_preset(self, path: str | None = None) -> None:
@@ -1356,6 +1463,14 @@ class App:
             # rest -- bloom, chroma -- stops following the beat and the energy.
             still = self.still()
             self.quiet.set(self.motion_held())
+            if self.shake:
+                self.shake.update(dt, f)
+                calm_video = still or any(scene_kind(s) == "video"
+                                          for s in self._shown_scenes())
+                step = dt / 0.5
+                self._shake_w = float(np.clip(
+                    self._shake_w + (-step if calm_video else step), 0.0, 1.0))
+                frame = self.shake.apply(frame, f, self._shake_w)
             if still:
                 frame = self.fx.apply(frame, beat_pulse=0.0, energy=0.5)
             else:

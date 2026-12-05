@@ -386,7 +386,18 @@ class VideoAscii(Scene):
             self._advance_mono(dt, f)
 
     def _mono_names(self) -> list[str]:
-        return [n for n in CLEAR_MODES[9]["palettes"] if n in palette.PALETTE_NAMES]
+        """Mode 9's palettes: the preset's [palettes] video list if it has
+        one, else the built-in single-hue ones."""
+        own = [n for n in (getattr(self.ctx, "mono_palettes", None) or [])
+               if n in palette.PALETTE_NAMES]
+        return own or [n for n in CLEAR_MODES[9]["palettes"] if n in palette.PALETTE_NAMES]
+
+    def set_mono(self, name: str) -> None:
+        """Start mode 9 on this palette now (the app picks it as the scene
+        comes on); drops step on from it."""
+        if name in palette.PALETTE_NAMES:
+            self._mono = [name, name]
+            self._mono_t = math.inf
 
     def _advance_mono(self, dt: float, f: Features) -> None:
         """Mode 9: start on the app's palette if it is a single-hue one (else

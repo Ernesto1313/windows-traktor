@@ -118,3 +118,23 @@ def zoom(a: np.ndarray, scale: float, angle: float = 0.0) -> np.ndarray:
     ys = ((np.arange(h) - h / 2.0) / scale + h / 2.0).astype(np.int32)
     xs = ((np.arange(w) - w / 2.0) / scale + w / 2.0).astype(np.int32)
     return a[np.clip(ys, 0, h - 1)][:, np.clip(xs, 0, w - 1)]
+
+
+def shift_zoom(a: np.ndarray, scale: float, dx: float, dy: float) -> np.ndarray:
+    """Zoom about the centre and move by (dx, dy) pixels, keeping the size;
+    what slides in from the edge is black."""
+    if abs(scale - 1.0) < 1e-4 and abs(dx) < 0.5 and abs(dy) < 0.5:
+        return a
+    h, w = a.shape[:2]
+    if HAVE_CV2:
+        m = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), 0.0, scale)
+        m[0, 2] += dx
+        m[1, 2] += dy
+        return cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR,
+                              borderMode=cv2.BORDER_CONSTANT)
+    ys = np.round((np.arange(h) - h / 2.0 - dy) / scale + h / 2.0).astype(np.int32)
+    xs = np.round((np.arange(w) - w / 2.0 - dx) / scale + w / 2.0).astype(np.int32)
+    out = a[np.clip(ys, 0, h - 1)][:, np.clip(xs, 0, w - 1)]
+    out[(ys < 0) | (ys >= h)] = 0
+    out[:, (xs < 0) | (xs >= w)] = 0
+    return out

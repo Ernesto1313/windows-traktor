@@ -147,6 +147,26 @@ class Config:
         return {k: v for k, v in raw.items() if isinstance(v, dict)}
 
     @property
+    def scene_pattern(self) -> list[str]:
+        """scenes.pattern: the fixed rotation (see rotation.py); [] = none."""
+        raw = self.get("scenes.pattern", []) or []
+        return [str(s) for s in raw] if isinstance(raw, list) else []
+
+    @property
+    def kind_palettes(self) -> dict:
+        """[palettes]: camera / video / scene -> list of palette names."""
+        raw = self.get("palettes", {}) or {}
+        return {k: [str(n) for n in v] for k, v in raw.items() if isinstance(v, list)}
+
+    @property
+    def shake(self) -> float:
+        """dynamics.shake: the bass shake, 0 = off."""
+        try:
+            return max(0.0, float(self.get("dynamics.shake", 0.0) or 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
     def fx(self) -> dict:
         return dict(self.get("look.fx", {}) or {})
 

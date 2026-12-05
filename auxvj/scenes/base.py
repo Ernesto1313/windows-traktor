@@ -31,6 +31,9 @@ class Context:
     #: one on a drop. 0 turns one off; 1 is the default.
     video_kick_burst: float = 1.0
     video_drop_burst: float = 1.0
+    #: Video mode 9's palettes, from the preset's [palettes] video list;
+    #: empty = its built-in single-hue ones.
+    mono_palettes: list = field(default_factory=list)
     #: The app's palette right now (video mode 3 starts from it).
     palette_name: str = ""
     #: Banner messages; may contain {bpm} and {section} placeholders.
