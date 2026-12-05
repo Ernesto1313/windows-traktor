@@ -39,7 +39,9 @@ def build_parser() -> argparse.ArgumentParser:
     a("--clip", type=float, default=6.0, help="segment length in seconds (default 6)")
     a("--transition", type=float, default=0.8,
       help="transition length in seconds (default 0.8)")
-    a("--display", type=int, default=0, help="display to fill (see --list-displays)")
+    a("--display", type=int, default=None,
+      help="display to fill (see --list-displays); default: the second one "
+           "(the projector) when there is one, else the main one")
     a("--windowed", action="store_true", help="start in a window, not full screen")
     a("--fps", type=int, default=50, help="frame rate cap (default 50, the clips' own)")
     a("--height", type=int, default=360,
@@ -119,8 +121,10 @@ class Reel:
 
     def _set_borderless(self) -> bool:
         pygame = self.pygame
-        n = self.args.display
         screens = winsys.displays()
+        if self.args.display is None:
+            self.args.display = 1 if len(screens) > 1 else 0
+        n = self.args.display
         if not 0 <= n < len(screens) or screens[n]["x"] is None:
             print(f"[reel] display {n} not found ({len(screens)} connected); "
                   f"staying windowed. See --list-displays.", file=sys.stderr)
