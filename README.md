@@ -820,7 +820,7 @@ screen, no audio and nothing following the music.
   shuffled bag and are drawn without repeats until every one has been shown,
   then a new round starts -- never two segments of the same clip in a row
   when there is another to take.
-- The bag is kept in `%APPDATA%uxvjeel-state.json`: close it and open it
+- The bag is kept in `%APPDATA%\auxvj\reel-state.json`: close it and open it
   again and the round carries on. Add or delete clips and the bag adjusts
   without forgetting what was already shown.
 - Between segments, one of 17 animated transitions (`--transition` seconds,
