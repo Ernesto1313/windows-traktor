@@ -1,12 +1,13 @@
 @echo off
 rem reel: the converted clips, in colour, full screen, joined by animated
 rem transitions -- no audio, nothing follows the music. Pass --display N for
-rem the screen (the "VIDEO REEL" shortcut passes --display 1, the projector).
-rem Runs the built reel.exe (next to auxvj.exe) if there is one, else the
-rem source. Progress is kept in %APPDATA%\auxvj\reel-state.json.
+rem the screen (default: the second display, usually the projector).
+rem Runs reel.exe if it sits next to this file (copy reel.bat into the built
+rem dist\auxvj folder), else the source. Progress is kept in
+rem %APPDATA%\auxvj\reel-state.json.
 rem Keys: n next clip, space pause, f full screen, q / Esc quit.
 setlocal
-set "EXE=%USERPROFILE%\Music\Traktor Visuals\auxvj\reel.exe"
+set "EXE=%~dp0reel.exe"
 if exist "%EXE%" (
   "%EXE%" %*
 ) else (

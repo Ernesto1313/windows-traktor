@@ -69,3 +69,10 @@ presets/*.local.toml
 *.log
 /tmp/
 /scratch/
+
+# --- aux: dynamics tuning output ---------------------------------------------
+# Recordings and --dyn-log / tools/plot_dynamics.py output from tuning sessions.
+set*.csv
+set*.wav
+set*.png
+*_tuned.*
