@@ -17,6 +17,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from auxvj.reel.app import DEFAULT_FOLDER, build_parser, clips_folder
 from auxvj.reel.bag import Bag, split, video_of
 from auxvj.reel.transitions import Transitions
 
@@ -213,6 +214,23 @@ def test_transition_cost_per_frame():
             fx.render(a, b, float(t))
         worst = max(worst, (time.perf_counter() - t0) / 20)
     assert worst < 0.02, f"slowest transition {worst * 1000:.1f} ms/frame"
+
+
+def test_clips_folder():
+    def folder(*argv):
+        parser = build_parser()
+        return clips_folder(parser, parser.parse_args(list(argv)))
+    assert folder() == DEFAULT_FOLDER
+    assert DEFAULT_FOLDER.endswith(os.path.join("Videos", "aux"))
+    assert folder("D:/clips") == "D:/clips"
+    assert folder("--folder", "D:/clips") == "D:/clips"
+    assert folder("D:/clips", "--folder", "D:/clips") == "D:/clips"
+    try:
+        folder("D:/a", "--folder", "D:/b")
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("two different folders were accepted")
 
 
 if __name__ == "__main__":

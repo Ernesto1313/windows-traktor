@@ -814,6 +814,10 @@ screen, no audio and nothing following the music.
 
     reel.bat --display 1                  # or: python -m auxvj.reel --display 1
     reel.bat --display 1 --clip 8 --transition 1.2 D:\clips
+    reel.bat --display 1 --folder D:\clips   # the same folder, as an option
+
+- The clips come from the folder given, as an argument or with `--folder`;
+  by default from `~/Videos/aux` (`%USERPROFILE%\Videos\aux` on Windows).
 
 - Every clip is cut into segments of `--clip` seconds (6 by default; the last
   one of a clip may be shorter). All segments of all clips go into one

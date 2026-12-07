@@ -25,7 +25,7 @@ from .bag import Bag, Segment
 from .decoder import SegmentDecoder
 from .transitions import Transitions
 
-DEFAULT_FOLDER = os.path.join(os.path.expanduser("~"), "Videos", "WG-small")
+DEFAULT_FOLDER = os.path.join(os.path.expanduser("~"), "Videos", "aux")
 STATE_PATH = os.path.join(USER_CONFIG_DIR, "reel-state.json")
 #: Seconds before a segment's end at which the next one starts decoding.
 PRELOAD = 2.0
@@ -34,8 +34,10 @@ PRELOAD = 2.0
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="reel", description=__doc__.split("\n\n")[0])
     a = p.add_argument
-    a("folder", nargs="?", default=DEFAULT_FOLDER,
+    a("folder", nargs="?", default=None,
       help=f"folder of clips (default: {DEFAULT_FOLDER})")
+    a("--folder", dest="folder_opt", default=None, metavar="FOLDER",
+      help="the same, as an option")
     a("--clip", type=float, default=6.0, help="segment length in seconds (default 6)")
     a("--transition", type=float, default=0.8,
       help="transition length in seconds (default 0.8)")
@@ -50,6 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
     a("--state", default=STATE_PATH, help=f"bag state file (default {STATE_PATH})")
     a("--list-displays", action="store_true", help="list displays and exit")
     return p
+
+
+def clips_folder(parser: argparse.ArgumentParser, args) -> str:
+    """FOLDER or --folder (not two different ones), else DEFAULT_FOLDER."""
+    if args.folder and args.folder_opt and args.folder != args.folder_opt:
+        parser.error("give the clips folder once: as FOLDER or as --folder")
+    return args.folder_opt or args.folder or DEFAULT_FOLDER
 
 
 def fmt_time(s: float) -> str:
@@ -268,7 +277,9 @@ class Reel:
 
 def main(argv: list[str] | None = None) -> int:
     winsys.enable_dpi_awareness()
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    args.folder = clips_folder(parser, args)
     if args.list_displays:
         import pygame
         pygame.display.init()

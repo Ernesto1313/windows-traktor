@@ -109,7 +109,7 @@ animated transitions.
 
 | CLI | what |
 |---|---|
-| `FOLDER` | clips folder (default `~/Videos/WG-small`) |
+| `FOLDER` or `--folder FOLDER` | clips folder (default `~/Videos/aux`) |
 | `--clip S` | segment length, default 6 s |
 | `--transition S` | transition length, default 0.8 s |
 | `--display N` | default: the second display when there is one, else the first |
@@ -195,33 +195,49 @@ through pygame's own SDL2 library, window moves, and `GlobalHotkeys`
 
 ## 5. What was tested, and how
 
-All on Windows 10, Traktor Pro 4 with a Kontrol S3 (4-channel WASAPI shared
-endpoint at 44.1 kHz), a laptop screen for Traktor and an LED projector as an
-extended display at 1280x720:
+### Tested for real: on the projector, with Traktor and the S3
 
-- **Capture:** the S3 found by name, tempo matching Traktor after the
-  44.1 → 48 kHz conversion, headphone cue not driving the visuals, unplug and
-  replug of the S3 recovered by itself (`RECONNECTING`).
-- **Window:** fullscreen on the projector stays put while working in Traktor;
-  DPI correct at 125 %. Hotkeys work from inside Traktor without taking its
-  keys or AltGr characters.
-- **Recording:** in sync with sound after the mux; reports a missing ffmpeg
-  and carries on.
-- **Exe:** built, copied to another folder and run during a set; no
-  antivirus warnings.
-- **Dynamics:** a real techno set recorded with `--dyn-wav`, then replayed
-  and plotted after each change until kick, level and drive matched what
-  was heard. The pulse pack, video mode 9, the pattern, kind palettes and
-  shake were checked on the projector with Traktor playing.
-- **reel:** on the projector next to Traktor, at about 0.8 of one core
-  (i7-11800H, 1920x1080).
-- **Unit tests:** `tests/test_*.py` (dynamics, pulse, reel, rotation,
-  safety, video modes, shuffle, live keys, resampler/BPM, WASAPI reconnect)
-  all pass. Each runs with pytest or directly with `python tests/test_x.py`.
+The setup was Windows 10, Traktor Pro 4 with a Kontrol S3 (4-channel WASAPI
+shared endpoint at 44.1 kHz), Traktor on the laptop screen, and an LED
+projector at 1280x720 as an extended display.
 
-**Not tested on Linux at all** beyond PR #1: no `parec` run of the
-dynamics or pulse pack, no reel on Wayland, no Hyprland binds. The
-`windows-core` changes to shared code were kept small for that reason.
+- **The Windows port** (`windows-core`, `windows-extras`):
+  - Capture: the S3 is found by name, and the tempo matches Traktor after the
+    44.1 → 48 kHz conversion. The headphone cue does not drive the visuals.
+    Unplugging and replugging the S3 recovers by itself (`RECONNECTING`).
+  - Display: full screen on the projector stays put while I work in Traktor,
+    and the DPI is correct at 125 %.
+  - The global hotkeys work from inside Traktor without taking its keys or
+    the AltGr characters.
+  - Recording stays in sync with the sound after the mux.
+  - The exe builds and runs from another folder.
+- **The video scene:** all modes 0–9 were compared on the projector. Mode 9
+  ("mono estable") was the one chosen.
+- **The dynamics:** checked against my own tracks. I recorded them with
+  `--dyn-wav` / `--dyn-log`, plotted the curves with
+  `tools/plot_dynamics.py`, and replayed them with `--dyn-replay` after each
+  change until kick, level and drive matched what I heard.
+
+### Automated tests only, not yet tried in a real session
+
+**The pulse pack, `scenes.pattern`, the palettes by kind of scene, the bass
+shake and the reel** have automated tests (`tests/test_pulse.py`,
+`test_rotation.py`, `test_reel.py`), but have not been used yet in a real
+session with Traktor and the projector. The reel's CPU figure in the README
+(about 0.8 of one core, i7-11800H at 1920x1080) is a measurement, not a
+session.
+
+### Unit tests
+
+All of `tests/test_*.py` pass: dynamics, pulse, reel, rotation, safety,
+video modes, shuffle, live keys, resampler/BPM and WASAPI reconnect. Each
+runs with pytest or directly with `python tests/test_x.py`.
+
+### Not tested on Linux
+
+Nothing after PR #1 has been run on Linux: no `parec` run of the dynamics or
+the pulse pack, no reel on Wayland, and no Hyprland binds. That is why the
+`windows-core` changes to shared code were kept small.
 
 ## 6. Starting it on Linux
 
